@@ -5,6 +5,14 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (error codes and corrections over a period, 2026-12-24)**
+
+- The logger's error codes (7999, -7999, 6999, -6999) and infinite values are removed before the corrections over a period. An
+  offset, scale or drift used to change the code first, so it was no longer recognised and stayed as a reading unless a quality
+  rule's limits caught it. An interpolated gap next to a code was filled towards the code.
+- **Output changes:** Only for stations with a code inside or next to a corrected period: those values are now blank and listed
+  as removed, with the value the logger wrote. Every station is rebuilt once on the next run.
+
 **Fixed (Simple station view and Undo, 2026-12-17)**
 
 - The chart hides when the chosen measurement has no readings in the selected period. The message lists available measurements.

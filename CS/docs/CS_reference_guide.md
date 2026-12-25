@@ -97,8 +97,8 @@ The three screens you will use most, from a run on example data.
 | 5   | Stitch       | One record per logger table: identical copies dropped, overlapping records merged (newest file wins)                                                      | `stitched/`, `audit/gaps.csv`, rules `duplicate_record`, `overlap_conflict` |
 | 6   | Names        | Raw columns renamed to common parameters (`AirTC_Avg` → `air_temp`)                                                                                       | `audit/column_dictionary.csv`                                               |
 | 7   | Stations     | Records sent to stations (by logger, header name, table and date); overlaps between loggers merged                                                        | `audit/lineage.csv`, rule `station_overlap`                                 |
-| 8   | Calibrations | `value × multiplier + offset`, in place or into a new parameter                                                                                           | `audit/calibrations_applied.csv`                                            |
-| 9   | Removals     | Overflow codes, values outside limits, spikes and your manual removals blanked                                                                            | `qc/*_removed.csv`, `audit/audit_index.csv`                                 |
+| 8   | Calibrations | Overflow codes blanked, then `value × multiplier + offset`, in place or into a new parameter                                                              | `qc/*_removed.csv`, `audit/calibrations_applied.csv`                        |
+| 9   | Removals     | Values outside limits, spikes and your manual removals blanked                                                                                            | `qc/*_removed.csv`, `audit/audit_index.csv`                                 |
 | 10  | Flags        | Doubtful values marked, not changed; each parameter given a health verdict                                                                                | `audit/flags.csv`, `audit/sensor_health.csv`                                |
 | 11  | Summaries    | Adds VPD, albedo, net radiation, snow depth where possible; daily, monthly, water-year values                                                             | `derived/`, `audit/derived_summary.csv`                                     |
 | 12  | Gauges       | Weighing-gauge bucket content turned into precipitation per interval and per day                                                                          | `precip/`, `audit/precip_summary.csv`                                       |
@@ -505,7 +505,8 @@ value, to `qc/<station>__<stream>_removed.csv` and the audit trail. In
 order:
 
 1.  **Overflow codes** (`sentinel`): values in `sentinels` (−7999, 7999,
-    −6999, 6999) or infinite.
+    −6999, 6999) or infinite. These go before step 8, so a calibration
+    never turns a code into a reading.
 2.  **Rules in `qc_rules.csv`**, by parameter pattern. A rule with
     `applies_to` replaces the general rule for those stations or
     loggers. `action = flag` keeps the value and flags it instead.

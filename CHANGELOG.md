@@ -4,6 +4,11 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 ## Unreleased: v1.1.0 candidate (core 1.16.0, CS 1.12.0, WLR 0.13.0, GT 1.9.0, GS 0.6.0, RS 0.7.0; not tagged)
 
+**Fixed (CS error codes, 2026-12-24)**
+
+- CS removes a logger's error codes (7999, -7999, 6999, -6999) before the corrections over a period. An offset or scale could
+  turn a code into a value that stayed as a reading. Stations without such corrections come out the same.
+
 **Fixed (editor saves and scrolling, 2026-12-16)**
 
 - A failed save keeps edits pending. GS and RS long tables now draw 28-pixel rows in Shiny. GS preserves heights on reversed lines and checks elevation IDs.

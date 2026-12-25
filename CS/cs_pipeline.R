@@ -115,7 +115,7 @@ step_hashes <- function(env = parent.frame()) list(
   programs = code_fingerprint("read_program", env = env),
   stitch   = code_fingerprint(c("stitch_group", "parse_iso_utc", "to_numeric_columns"), env = env),
   pieces   = code_fingerprint(c("assign_stations", "apply_aliases", "map_parameters", "remove_rows"), shallow = "run_pipeline_steps", env = env),
-  station  = code_fingerprint(c("resolve_overlaps", "period_step", "period_apply", "apply_qc", "sensor_health", "write_station", "derive_products",
+  station  = code_fingerprint(c("resolve_overlaps", "period_step", "period_apply", "drop_error_codes", "apply_qc", "sensor_health", "write_station", "derive_products",
                                 "plot_station", "gb_save", "gb_queue", "gb_flush", "remove_rows", "station_outputs"), shallow = "run_pipeline_steps", env = env))
 
 # CS records are wide (one row per logger record): an audit line names the station, logger, table and record.
@@ -360,6 +360,10 @@ run_pipeline_steps <- function(cfg = CFG) {
       dt <- rbindlist(lapply(pieces_of(kk), readRDS), use.names = TRUE, fill = TRUE)
       setorderv(dt, c("TIMESTAMP", ".mtime"), c(1L, if (identical(cfg$prefer, "oldest")) 1L else -1L))   # which file wins (Automatic corrections)
       dt <- resolve_overlaps(dt, "station", "station_overlap")
+      # the logger's error codes go first (R/qc.R): corrected, a code is a number that nothing recognises any more
+      n_values <- function(v = setdiff(names(dt), META_COLS)) sum(vapply(v, function(p) sum(!is.na(dt[[p]])), 0))
+      n_audited <- function() sum(vapply(AUDIT$log, function(a) if (a$stage[1] == "qc") nrow(a) else 0L, 0L))
+      n_aud0 <- n_audited(); n_codes <- n_values(); dt <- drop_error_codes(dt, cfg); n_codes <- n_codes - n_values()
       # corrections over a period (core periods.R), the calibrations among them: rows for the station, or for one of its loggers
       # (that logger's records only), and for this stream when they name one; the removals come with the quality rules
       prow <- if ("stream" %in% names(cfgs$period)) cfgs$period[!nzchar(stream) | stream == sub("^.*__", "", kk)] else cfgs$period
@@ -367,13 +371,11 @@ run_pipeline_steps <- function(cfg = CFG) {
                         where = list(station = sub("__.*$", "", kk), stream = sub("^.*__", "", kk)), skip = META_COLS,
                         on_log = function(l) { l <- l[action %in% c("scale", "offset")]; if (nrow(l)) cal_log[[kk]] <<- rbind(cal_log[[kk]], cs_cal_log(l, dt)) })
       vals <- setdiff(names(dt), META_COLS)
-      before <- sum(vapply(vals, function(v) sum(!is.na(dt[[v]])), 0))
-      n_aud0 <- sum(vapply(AUDIT$log, function(a) if (a$stage[1] == "qc") nrow(a) else 0L, 0L))
+      before <- n_values(vals) + n_codes                                                # a correction can fill gaps, so the codes are counted apart
       nf0 <- length(FLAGS$list)
       dt <- apply_qc(dt, cfgs, cfg)
       n_flag <- if (length(FLAGS$list) > nf0) sum(vapply(FLAGS$list[(nf0 + 1L):length(FLAGS$list)], function(x) sum(x$records), 0)) else 0
-      after <- sum(vapply(vals, function(v) sum(!is.na(dt[[v]])), 0))
-      n_aud <- sum(vapply(AUDIT$log, function(a) if (a$stage[1] == "qc") nrow(a) else 0L, 0L)) - n_aud0
+      after <- n_values(vals); n_aud <- n_audited() - n_aud0
       # QC state kept beside the data: every value a quality rule removed, with the value it had
       qa <- rbindlist(Filter(function(a) a$stage[1] == "qc", AUDIT$log))
       if (nrow(qa)) { fwrite(qa[, .(timestamp, parameter = column, state = "removed", rule, old_value, reason)], file.path(out, "qc", paste0(safe_name(kk), "_removed.csv")))

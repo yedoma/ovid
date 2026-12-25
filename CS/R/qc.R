@@ -75,14 +75,19 @@ cross_checks <- function(dt, site) {
   invisible(NULL)
 }
 
+# The codes a logger writes in place of a reading that is out of range (cfg$sentinels), and infinite values, blanked and
+# audited. A step of its own, before the corrections over a period: an offset turns 7999 into 8000, which passes for a
+# reading, and a gap next to a code would be filled towards it.
+drop_error_codes <- function(dt, cfg) {
+  for (v in setdiff(names(dt), META_COLS)) if (is.numeric(dt[[v]])) { x <- dt[[v]]
+    remove_cells(dt, v, !is.na(x) & (is.infinite(x) | (!isFALSE(cfg$remove_error_codes) & x %in% cfg$sentinels)), "qc", "sentinel",
+                 "logger out-of-range / overflow code") }
+  dt
+}
+
 apply_qc <- function(dt, cfgs, cfg) {
   vals <- setdiff(names(dt), META_COLS)
   nums <- vals[vapply(vals, function(v) is.numeric(dt[[v]]), logical(1))]
-  for (v in nums) {
-    x <- dt[[v]]
-    remove_cells(dt, v, !is.na(x) & (is.infinite(x) | (!isFALSE(cfg$remove_error_codes) & x %in% cfg$sentinels)), "qc", "sentinel",
-                 "logger out-of-range / overflow code")
-  }
   q <- cfgs$qc; tnum <- as.numeric(dt$TIMESTAMP)
   # spike and step limits are set for 30-minute and hourly records: a daily maximum that jumps 10 degrees and back is weather
   step_h <- stats::median(diff(tnum), na.rm = TRUE) / 3600; lim_h <- cfg$spike_step_max_interval_h %||% 3

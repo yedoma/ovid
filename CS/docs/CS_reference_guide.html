@@ -97,8 +97,8 @@ code{background:var(--code);color:#d6d8d6;padding:0 4px;border-radius:3px;font-s
 <tr><td>5</td><td>Stitch</td><td>One record per logger table: identical copies dropped, overlapping records merged (newest file wins)</td><td><code>stitched/</code>, <code>audit/gaps.csv</code>, rules <code>duplicate_record</code>, <code>overlap_conflict</code></td></tr>
 <tr><td>6</td><td>Names</td><td>Raw columns renamed to common parameters (<code>AirTC_Avg</code> → <code>air_temp</code>)</td><td><code>audit/column_dictionary.csv</code></td></tr>
 <tr><td>7</td><td>Stations</td><td>Records sent to stations (by logger, header name, table and date); overlaps between loggers merged</td><td><code>audit/lineage.csv</code>, rule <code>station_overlap</code></td></tr>
-<tr><td>8</td><td>Calibrations</td><td><code>value × multiplier + offset</code>, in place or into a new parameter</td><td><code>audit/calibrations_applied.csv</code></td></tr>
-<tr><td>9</td><td>Removals</td><td>Overflow codes, values outside limits, spikes and your manual removals blanked</td><td><code>qc/*_removed.csv</code>, <code>audit/audit_index.csv</code></td></tr>
+<tr><td>8</td><td>Calibrations</td><td>Overflow codes blanked, then <code>value × multiplier + offset</code>, in place or into a new parameter</td><td><code>qc/*_removed.csv</code>, <code>audit/calibrations_applied.csv</code></td></tr>
+<tr><td>9</td><td>Removals</td><td>Values outside limits, spikes and your manual removals blanked</td><td><code>qc/*_removed.csv</code>, <code>audit/audit_index.csv</code></td></tr>
 <tr><td>10</td><td>Flags</td><td>Doubtful values marked, not changed; each parameter given a health verdict</td><td><code>audit/flags.csv</code>, <code>audit/sensor_health.csv</code></td></tr>
 <tr><td>11</td><td>Summaries</td><td>Adds VPD, albedo, net radiation, snow depth where possible; daily, monthly, water-year values</td><td><code>derived/</code>, <code>audit/derived_summary.csv</code></td></tr>
 <tr><td>12</td><td>Gauges</td><td>Weighing-gauge bucket content turned into precipitation per interval and per day</td><td><code>precip/</code>, <code>audit/precip_summary.csv</code></td></tr>
@@ -532,7 +532,7 @@ applies where station or logger is in applies_to, start ≤ time &lt; end</div>
 <h2 id="qc">9. Quality rules and removals</h2>
 <p>Removals blank a value (the record stays) and write it, with its old value, to <code>qc/&lt;station&gt;__&lt;stream&gt;_removed.csv</code> and the audit trail. In order:</p>
 <ol>
-<li><b>Overflow codes</b> (<code>sentinel</code>): values in <code>sentinels</code> (−7999, 7999, −6999, 6999) or infinite.</li>
+<li><b>Overflow codes</b> (<code>sentinel</code>): values in <code>sentinels</code> (−7999, 7999, −6999, 6999) or infinite. These go before step 8, so a calibration never turns a code into a reading.</li>
 <li><b>Rules in <code>qc_rules.csv</code></b>, by parameter pattern. A rule with <code>applies_to</code> replaces the general rule for those stations or loggers. <code>action = flag</code> keeps the value and flags it instead.</li>
 <li><b>Manual removals</b> (<code>manual_removals.csv</code>): station, stream, parameter pattern (blank or <code>*</code> = all), start, end, reason, author.</li>
 </ol>

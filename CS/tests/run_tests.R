@@ -127,6 +127,21 @@ h1 <- code_hash(tc3b); cat("\n# a screen change\n", file = file.path(tc3b, "shel
 h2 <- code_hash(tc3b); cat("\n# a pipeline change\n", file = file.path(tc3b, "util.R"), append = TRUE); h3 <- code_hash(tc3b); CORE_DIR <- core_real
 check("the code fingerprint ignores the core files that only build screens, so an interface change redoes nothing", identical(h1, h2) && !identical(h2, h3))
 
+group("3c. A logger's error codes and corrections over a period")
+raw3c <- file.path(root, "raw3c"); dir.create(raw3c); p3c <- file.path(root, "p3c"); v3c <- 1 + (1:24) / 10; s3c <- sprintf("%.1f", v3c)
+s3c[c(8, 12, 19)] <- c("7999", "-6999", "7999")                       # in a column no quality rule limits, so nothing else would catch them
+toa5(file.path(raw3c, "A.dat"), "99301", vapply(1:24, function(h) row(t3b(h), h, "5.0", s3c[h]), ""), cols = c("AirTC_Avg", "Odd_Avg"), mtime = now - 9000)
+invisible(run(raw3c, p3c)); odd3c <- setdiff(names(load_station("99301", "Table1", p3c)), c(META_COLS, "air_temp")); f3c <- file.path(p3c, "config", PERIOD_FILE)
+fwrite(rbind(if (file.exists(f3c)) read_cfg(f3c), data.table(target = "99301", parameter = odd3c, from = t3b(c(5, 10, 17)), to = t3b(c(15, 20, 18)),
+                                                             action = c("offset", "scale", "interpolate"), value = c("1", "2", ""), note = "t"), fill = TRUE), f3c)
+r3c <- run(raw3c, p3c); d3c <- load_station("99301", "Table1", p3c); a3c <- aud(p3c)[rule == "sentinel"]
+w3c <- v3c; w3c[5:15] <- w3c[5:15] + 1; w3c[10:20] <- w3c[10:20] * 2; w3c[17:18] <- w3c[16] + (w3c[20] - w3c[16]) * (1:2) / 4; w3c[c(8, 12, 19)] <- NA
+check("a code inside an offset or scaled period is removed, not corrected into a reading, and a gap is never filled towards one", isTRUE(all.equal(d3c[[odd3c]], w3c)))
+check("each code is listed as removed, with the value the logger wrote", identical(as.numeric(a3c[order(timestamp), old_value]), c(7999, -6999, 7999)))
+check("the codes count among the station's removed values", r3c$stations[station == "99301", values_removed] == 3)
+r3c <- run(raw3c, p3c, remove_error_codes = FALSE)
+check("with that correction switched off a code is kept, and corrected like any other value", load_station("99301", "Table1", p3c)[[odd3c]][8] == 8000)
+
 group("4. Rules for single files and clock corrections")
 fwrite(data.table(file = c("B_new.dat", "C.dat"), table = "Table1", action = c("assign", "ignore"), station = c("OtherSite", ""), stream = "", reason = "test", author = "t"), file.path(proj, "config", "file_rules.csv"))
 fwrite(data.table(logger_id = "99001", table = "Table1", source_file = "A_copy.dat", start = hr(2), end = hr(3), action = "remove", shift_minutes = "", reason = "test", author = "t"), file.path(proj, "config", "time_corrections.csv"))
