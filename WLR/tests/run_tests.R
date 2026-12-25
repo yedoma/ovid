@@ -858,6 +858,7 @@ local({ sd <- file.path(here, "tests", "samples"); hd <- list.files(sd, "^hobo_d
   h <- read_hobo_binary_header(list.files(sd, "^hobo_binary__", full.names = TRUE)[1])
   check("the .hobo header gives the serial and time zone its HOBOware export states", identical(h$serial, e$meta$serial) && identical(h$offset_hours, e$meta$offset_hours) && grepl("^HOBO U20", h$model)) })
 local(source(file.path(here, "tests", "test_bad_files.R"), local = TRUE))   # damaged raw files and barometric records that do not fit: a clear problem or flag
+local(source(file.path(here, "tests", "test_baro_groups.R"), local = TRUE)) # which barologger a site is put with, and steps between seasons
 local(source(file.path(here, "tests", "test_golden.R"), local = TRUE))      # the golden project: a whole run against accepted outputs
 local(source(file.path(here, "tests", "test_formulas.R"), local = TRUE))    # derived values against published tables, the maker's software or hand-computed cases
 check("no app function replaces a core function of the same name", !length(core_shadows(app_code_files(PIPELINE_DIR))))

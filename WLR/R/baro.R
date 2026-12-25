@@ -1,12 +1,15 @@
 # R/baro.R  --  Barometric groups, primary and secondary barologgers per year, suggestions, and compensation.
 # Part of Ovid Core // WLR. Sourced by wlr_pipeline.R; not meant to be run on its own.
 #
-# For each processing year, loggers are put in baro groups (by default, the barologger nearest each site). Each group
-# has a primary and a secondary barologger chosen by the user from the barologgers found that year. The app suggests
-# both. The secondary fills any gap in the primary, and every filled reading is flagged.
+# For each processing year, loggers are put in baro groups (by default, the barologger nearest each site; without
+# coordinates, one filed in the same raw folder). Each group has a primary and a secondary barologger chosen by the user
+# from the barologgers found that year. The app suggests both. The secondary fills any gap in the primary, and every
+# filled reading is flagged.
 
 BARO_GROUP_COLS  <- c("year", "group", "primary", "secondary", "notes")
 BARO_MEMBER_COLS <- c("year", "group", "site", "serial")
+BARO_STEP_KPA    <- 0.3    # two barologgers further apart than this are reported (about 3 cm of water)
+BARO_NEAR_STEPS  <- 21L    # how many steps between readings tell the interval a record had at a time (an odd number)
 
 # Linear interpolation of a barometric series onto other times, leaving holes where the series has a gap.
 baro_at <- function(bt, bv, t, max_gap_s) {
@@ -19,43 +22,107 @@ baro_at <- function(bt, bv, t, max_gap_s) {
   y
 }
 
-# The longest gap a barometric series is interpolated across (s): baro_max_gap_h or 1.5 logging intervals, whichever is longer;
-# 0 with baro_interp off, so only water readings at the time of a barometric reading are compensated.
-baro_gap_s <- function(bt, cfg) if (isFALSE(cfg$baro_interp)) 0 else max(cfg$baro_max_gap_h * 3600, 1.5 * step_of(bt), na.rm = TRUE)
+# The interval a record had at the times t (s): the middle one of the steps around each time. A barologger may record
+# every 6 hours for two years and every 30 minutes after that, and a hole in its record is not an interval. A record too
+# short for that: the commonest step.
+baro_step_at <- function(bt, t) {
+  bt <- sort(unique(as.numeric(bt)))
+  steps <- diff(bt)
+  if (length(steps) < BARO_NEAR_STEPS) return(rep(step_of(bt), length(t)))
+  usual <- as.numeric(stats::runmed(steps, BARO_NEAR_STEPS, endrule = "constant"))
+  usual[pmin(pmax(findInterval(as.numeric(t), bt), 1L), length(steps))]
+}
+
+# The longest gap a barometric series is interpolated across (s): baro_max_gap_h or 1.5 logging intervals, whichever is
+# longer. At the times t, one for each, by the interval it had then; without t, one for the series, by its commonest
+# interval. 0 with baro_interp off, so only water readings at the time of a barometric reading are compensated.
+baro_gap_s <- function(bt, cfg, t = NULL) {
+  if (isFALSE(cfg$baro_interp)) return(0)
+  step <- if (is.null(t)) step_of(bt) else baro_step_at(bt, t)
+  pmax(cfg$baro_max_gap_h * 3600, 1.5 * step, na.rm = TRUE)
+}
 
 # Coverage of a time window by a barologger record (share of the window within reach of a baro reading).
-baro_coverage <- function(bt, a, b, step_s) {
-  if (!length(bt) || is.na(a) || is.na(b) || b <= a) return(0)
-  bt <- sort(as.numeric(bt)); bt <- bt[bt >= as.numeric(a) - step_s & bt <= as.numeric(b) + step_s]
-  if (length(bt) < 2) return(0)
-  g <- diff(bt); covered <- sum(pmin(g, 1.5 * step_s)[g <= 1.5 * step_s])
-  min(1, covered / (as.numeric(b) - as.numeric(a)))
+baro_coverage <- function(bt, a, b) {
+  if (length(bt) < 2 || is.na(a) || is.na(b) || b <= a) return(0)
+  bt <- sort(as.numeric(bt))
+  step <- baro_step_at(bt, bt)
+  near <- bt >= as.numeric(a) - step & bt <= as.numeric(b) + step
+  if (sum(near) < 2) return(0)
+  gaps <- diff(bt[near])
+  within <- gaps <= 1.5 * utils::head(step[near], -1)
+  min(1, sum(gaps[within]) / (as.numeric(b) - as.numeric(a)))
+}
+
+# The start of a processing year: 15 September 12:00 of the calendar year before (season_year()).
+season_start <- function(year) as.POSIXct(paste0(as.integer(year) - 1L, "-09-15 12:00:00"), tz = "UTC")
+
+# The raw folder the files of a logger are in for one processing year: its study area, where each area has a raw folder
+# of its own. A download can hold an earlier stay elsewhere too, so each part of the year counts for the first download
+# that holds it, and the folder with the most time wins. No readings that year: the one folder of all its files, or NA.
+season_folder <- function(files, year) {
+  f <- files[!is.na(first_ts) & !is.na(last_ts)][order(last_ts)]
+  from <- pmax(as.numeric(f$first_ts), as.numeric(season_start(year)))
+  to <- pmin(as.numeric(f$last_ts), as.numeric(season_start(year + 1L)))
+  held <- to > from
+  if (!any(held)) {
+    all_in <- unique(files$root)
+    return(if (length(all_in) == 1) all_in else NA_character_)
+  }
+  from <- pmax(from[held], c(-Inf, utils::head(to[held], -1)))
+  time <- tapply(pmax(to[held] - from, 0), f$root[held], sum)
+  names(which.max(time))
 }
 
 # Suggested groups and barologgers for one year.
-#   deps : deployments of water loggers that year (serial, site, start, end, easting, northing)
-#   baros: list serial -> data.table(TIMESTAMP, baro_kpa); bmeta: data.table(serial, site, easting, northing)
+#   deps : deployments of water loggers that year (serial, site, start, end, easting, northing, place)
+#   baros: list serial -> data.table(TIMESTAMP, baro_kpa); bmeta: data.table(serial, site, easting, northing, place)
+#          place: the raw folder of the files that year (season_folder()), for sites without coordinates; may be missing
 #   agreement: baro_agreement(), or a copy of it that remembers its answers (the pipeline's, kept between runs)
+# away in the result: the sites with no barologger from their own raw folder that year, put with one from another area.
 suggest_baro <- function(year, deps, baros, bmeta, agreement = baro_agreement) {
   none <- function(cols) as.data.table(setNames(rep(list(character()), length(cols)), cols))   # empty, with its columns (a run with no barologger failed: 'site' not found)
-  if (!length(baros) || !nrow(deps)) return(list(groups = none(BARO_GROUP_COLS), members = none(BARO_MEMBER_COLS), scores = data.table()))
+  if (!length(baros) || !nrow(deps)) {
+    empty <- list(groups = none(BARO_GROUP_COLS), members = none(BARO_MEMBER_COLS))
+    return(c(empty, list(scores = data.table(), away = character())))
+  }
   bs <- names(baros)
   bm <- merge(data.table(serial = bs), bmeta, by = "serial", all.x = TRUE)
   bm[is.na(site) | !nzchar(site), site := paste("Baro", serial)]
   dist_km <- function(e, n, e2, n2) ifelse(is.na(e) | is.na(e2), NA_real_, sqrt((e - e2)^2 + (n - n2)^2) / 1000)
-  # each site joins the group of its nearest barologger (by workbook coordinates); sites without coordinates join the largest group
+  # each site joins the group of its nearest barologger (by workbook coordinates)
   near <- vapply(seq_len(nrow(deps)), function(i) { d <- dist_km(deps$easting[i], deps$northing[i], bm$easting, bm$northing)
     if (all(is.na(d))) NA_character_ else bm$site[which.min(d)] }, "")
   members <- data.table(year = year, group = near, site = deps$site, serial = deps$serial)
-  if (any(is.na(members$group))) members[is.na(group), group := names(sort(table(members$group), decreasing = TRUE))[1] %||% bm$site[1]]
+  # A site without coordinates goes with the barologgers from its own raw folder: in the largest of their groups, else
+  # in a new one that only they can serve. One from another area may stand at another elevation, and as the primary it
+  # would set the level of every depth. A folder without a barologger that year: the largest group of all.
+  largest <- function(g) names(sort(table(g), decreasing = TRUE))[1]
+  area <- if ("place" %in% names(deps)) deps$place else rep(NA_character_, nrow(deps))
+  baro_area <- if ("place" %in% names(bm)) bm$place else rep(NA_character_, nrow(bm))
+  own <- list()
+  for (p in setdiff(intersect(area[is.na(near)], baro_area), NA)) {
+    here <- bm$site[baro_area %in% p]
+    g <- largest(members$group[members$group %in% here])
+    if (is.null(g)) {
+      g <- here[1]
+      own[[g]] <- here
+    }
+    members[is.na(near) & area %in% p, group := g]
+  }
+  if (any(is.na(members$group))) members[is.na(group), group := largest(members$group) %||% bm$site[1]]
   scores <- rbindlist(lapply(unique(members$group), function(gname) {
     m <- deps[members$group == gname]; a <- suppressWarnings(min(m$start, na.rm = TRUE)); b <- suppressWarnings(max(m$end, na.rm = TRUE))
     if (!is.finite(a)) a <- suppressWarnings(min(unlist(lapply(baros, function(x) min(x$TIMESTAMP)))))
     if (!is.finite(b)) b <- suppressWarnings(max(unlist(lapply(baros, function(x) max(x$TIMESTAMP)))))
     a <- as.POSIXct(a, origin = "1970-01-01", tz = "UTC"); b <- as.POSIXct(b, origin = "1970-01-01", tz = "UTC")
     ce <- mean(m$easting, na.rm = TRUE); cn <- mean(m$northing, na.rm = TRUE)
-    rbindlist(lapply(seq_len(nrow(bm)), function(j) { x <- baros[[bm$serial[j]]]; st <- step_of(x$TIMESTAMP)
-      data.table(group = gname, serial = bm$serial[j], baro_site = bm$site[j], coverage = round(baro_coverage(x$TIMESTAMP, a, b, st), 3),
+    rbindlist(lapply(which(bm$site %in% (own[[gname]] %||% bm$site)), function(j) {
+      x <- baros[[bm$serial[j]]]
+      that_year <- x$TIMESTAMP[x$TIMESTAMP >= a & x$TIMESTAMP <= b]          # its interval can change from year to year
+      st <- step_of(if (length(that_year) > 1) that_year else x$TIMESTAMP)
+      data.table(group = gname, serial = bm$serial[j], baro_site = bm$site[j],
+                 coverage = round(baro_coverage(x$TIMESTAMP, a, b), 3),
                  distance_km = round(dist_km(ce, cn, bm$easting[j], bm$northing[j]), 2), interval_s = st) }))
   }))
   # agreement with the other barologgers: median absolute departure from the median of all of them (kPa)
@@ -67,7 +134,72 @@ suggest_baro <- function(year, deps, baros, bmeta, agreement = baro_agreement) {
   groups <- scores[, .(primary = serial[1], secondary = if (.N > 1) serial[2] else "",
                        notes = sprintf("suggested: %s covers %.0f%%%s", baro_site[1], 100 * coverage[1], if (.N > 1) sprintf("; then %s (%.0f%%)", baro_site[2], 100 * coverage[2]) else "")), by = group]
   groups[, year := year]
-  list(groups = groups[, BARO_GROUP_COLS, with = FALSE], members = members[, BARO_MEMBER_COLS, with = FALSE], scores = scores)
+  first <- baro_area[match(groups$primary[match(members$group, groups$group)], bm$serial)]
+  away <- is.na(near) & !is.na(area) & !is.na(first) & first != area & first %in% area
+  list(
+    groups = groups[, BARO_GROUP_COLS, with = FALSE],
+    members = members[, BARO_MEMBER_COLS, with = FALSE],
+    scores = scores,
+    away = deps$site[away]
+  )
+}
+
+# A few names of a longer list, and a number of sites, for the problem list.
+name_some <- function(x, n = 8) {
+  x <- unique(x)
+  if (length(x) <= n + 1) return(paste(x, collapse = ", "))
+  sprintf("%s and %d more", paste(x[1:n], collapse = ", "), length(x) - n)
+}
+n_sites <- function(x) sprintf("%d %s", uniqueN(x), if (uniqueN(x) == 1) "site" else "sites")
+
+# A place in a group for every site of one processing year. What is saved stays as it is. A site in no group is placed
+# by this run's suggestion (sg, suggest_baro()): in the saved group with the suggested name, else the one with the
+# suggested primary, else the one most of the sites suggested with it are in (its neighbours, whatever barologger the
+# user gave them), else in a new group. A group only named in the members table (typed on the Barometric page) gets the
+# barologgers suggested for its sites. groups, members: that year's saved rows. Returns the rows to add, and a line
+# about each (said) and about sites served from another area (away) for the problem list.
+baro_place_sites <- function(sg, groups, members) {
+  text <- function(d) d[, lapply(.SD, as.character)]
+  sg$groups <- text(sg$groups)
+  sg$members <- text(sg$members)
+  largest <- function(g) names(sort(table(g), decreasing = TRUE))[1]
+  served <- function(g) paste(unique(c(g$primary, if (nzchar(g$secondary)) g$secondary)), collapse = ", then ")
+  add <- sg$groups[0]
+  said <- character()
+
+  for (name in setdiff(members[site %in% sg$members$site, group], c(groups$group, ""))) {
+    g <- sg$groups[group == largest(sg$members[site %in% members[group == name, site], group])]
+    add <- rbind(add, g[, group := name])
+    said <- c(said, sprintf("group %s had no barologger yet and was given %s", name, served(g)))
+  }
+  groups <- rbind(groups, add, fill = TRUE)
+
+  new <- sg$members[!site %in% members$site]
+  goes_to <- new$group
+  for (from in unique(new$group)) {
+    g <- sg$groups[group == from]
+    mates <- members[site %in% sg$members[group == from, site] & group %in% groups$group, group]
+    to <- c(groups[group == from, group], groups[primary == g$primary, group], largest(mates))[1]
+    sites <- new[group == from, site]
+    if (is.na(to)) {
+      add <- rbind(add, g)
+      said <- c(said, sprintf("%s in no group, and none of the groups fits: new group %s, with %s. Sites: %s",
+                              n_sites(sites), from, served(g), name_some(sites)))
+    } else {
+      goes_to[new$group == from] <- to
+      said <- c(said, sprintf("%s in no group: put in %s, with %s. Sites: %s",
+                              n_sites(sites), to, served(groups[group == to][1]), name_some(sites)))
+    }
+  }
+  new[, group := goes_to]
+  away <- intersect(sg$away, new$site)
+  if (length(away)) {
+    away <- sprintf(
+      "%s with no barologger from the same raw folder in this season, so the depths may be off by a constant: %s",
+      n_sites(away), name_some(away)
+    )
+  }
+  list(groups = add, members = new, said = said, away = away)
 }
 
 # Each barologger's median absolute departure from the median of all of them, compared at the top of each hour (as before)
@@ -119,6 +251,20 @@ BARO_STATION_COLS <- c("serial", "station", "notes")
 redeployed_serials <- function(md, baro_serials, folder_baro = character()) {
   if (is.null(md) || !nrow(md)) return(character())
   setdiff(intersect(baro_serials, md[type != "Baro" & !is.na(serial) & nzchar(serial), serial]), folder_baro)
+}
+# When a barologger was in the water all the same, because the user says so: a file is set to water by hand (rules:
+# file_rules.csv), or Deployment history has a row for the logger in the file's year (rows: deployments.csv).
+#   files: the files outside the baro folders of loggers that are barologgers by their others; deps: build_deployments()
+# One row per stay: the file's path, serial, start and end. The time of the file, inside the deployment's dates if any.
+water_by_hand <- function(files, rules, rows, deps) {
+  set <- rules$file[tolower(rules$action) == "water"]
+  ruled <- files$name %in% set | files$rel %in% set | files$path %in% set
+  listed <- rows[nzchar(serial) & nzchar(year), paste(serial, year)]
+  stays <- deps[type != "Baro" & paste(serial, year) %in% listed, .(serial, year, from = start, to = end)]
+  said <- ruled | paste(files$serial, files$year) %in% paste(stays$serial, stays$year)
+  w <- merge(files[said, .(path, serial, year, first_ts, last_ts)], stays, by = c("serial", "year"), all.x = TRUE)
+  w[, `:=`(start = pmax(first_ts, from, na.rm = TRUE), end = pmin(last_ts + 1, to, na.rm = TRUE))]
+  w[start < end, .(path, serial, start, end)]
 }
 # Workbook rows of those loggers that name a different make from the logger's Baro rows (a Solinst WLR row for a HOBO
 # barologger): two loggers sharing a short serial, not a redeployment. These rows are set aside for that serial.
@@ -218,6 +364,20 @@ water_year_first_day <- function(year, start = WATER_YEAR_START) { start <- wate
   as.POSIXct(paste0(year - (start != "01-01"), "-", start), tz = "UTC") }
 water_year_label <- function(start = WATER_YEAR_START) { d <- as.Date(paste0("2001-", water_year_start_ok(start))); paste(as.integer(format(d, "%d")), format(d, "%B")) }
 
+# How far a fill-in is below the level of the reference (kPa): the median difference at the fill-in's times, the
+# reference read across gaps of up to 3 hours or, where that leaves fewer than 25 times (both record less often), up to
+# 1.5 of its intervals. 0 where the two have too little time in common.
+baro_shift <- function(series, ref) {
+  difference <- function(gap) baro_at(ref$TIMESTAMP, ref$baro_kpa, series$TIMESTAMP, gap) - series$baro_kpa
+  short <- 3 * 3600
+  d <- difference(short)
+  if (sum(!is.na(d)) < 25) {
+    d <- difference(pmax(short, 1.5 * baro_step_at(ref$TIMESTAMP, series$TIMESTAMP), na.rm = TRUE))
+  }
+  if (sum(!is.na(d)) < 25) return(0)
+  stats::median(d, na.rm = TRUE)
+}
+
 # Fill a water record's barometric pressure from an ordered chain of sources (primary, secondary, then fill-ins).
 # Fill-ins are shifted onto the level of the first source in the chain (median difference over their overlap), so a
 # barologger at another elevation does not put a step into the water level.
@@ -226,17 +386,88 @@ compensate_chain <- function(t, chain, cfg, ref = NULL) {
   for (c in chain) {
     if (is.null(c$series) || !nrow(c$series)) next
     todo <- which(is.na(out)); if (!length(todo)) break
-    gap <- baro_gap_s(c$series$TIMESTAMP, cfg)
-    v <- baro_at(c$series$TIMESTAMP, c$series$baro_kpa, t[todo], gap)
-    shift <- 0
-    if (identical(c$role, "fill") && !is.null(ref) && nrow(ref)) {
-      r <- baro_at(ref$TIMESTAMP, ref$baro_kpa, c$series$TIMESTAMP, 3 * 3600); ok <- !is.na(r)
-      shift <- if (sum(ok) > 24) stats::median(r[ok] - c$series$baro_kpa[ok]) else 0
-    }
+    v <- baro_at(c$series$TIMESTAMP, c$series$baro_kpa, t[todo], baro_gap_s(c$series$TIMESTAMP, cfg, t[todo]))
+    shift <- if (identical(c$role, "fill") && !is.null(ref) && nrow(ref)) baro_shift(c$series, ref) else 0
     k <- !is.na(v); bt <- as.numeric(c$series$TIMESTAMP[!is.na(c$series$baro_kpa)]); tk <- as.numeric(t[todo[k]]); i <- findInterval(tk, bt)   # bridged: across a gap of more than a step
-    nb <- nb + sum(!tk %in% bt & i > 0 & bt[pmin(i + 1, length(bt))] - bt[pmax(i, 1)] > 1.5 * step_of(c$series$TIMESTAMP), na.rm = TRUE)
+    across <- bt[pmin(i + 1, length(bt))] - bt[pmax(i, 1)]
+    nb <- nb + sum(!tk %in% bt & i > 0 & across > 1.5 * baro_step_at(c$series$TIMESTAMP, tk), na.rm = TRUE)
     out[todo[k]] <- v[k] + shift; src[todo[k]] <- c$role; nm[todo[k]] <- c$name; off[todo[k]] <- round(shift, 3)
     if ("baro_serial" %in% names(c$series) && any(k)) ser[todo[k]] <- c$series$baro_serial[pmax(1L, findInterval(as.numeric(t[todo[k]]), as.numeric(c$series$TIMESTAMP)))]
   }
   structure(list(baro_kpa = out, baro_source = src, baro_name = nm, baro_shift = off, baro_serial = ser), bridged = nb)   # bridged: readings interpolated across a gap
+}
+
+# ---- steps between seasons -------------------------------------------------------------------------------------------
+# Where the air pressure used at a site steps as a processing year starts, because its group has other barologgers from
+# then on and they are not on one level (another area or elevation, or an offset). The chains of both years are read at
+# the same hours around 15 September: the weather is in both and cancels, and what is left is the step the depths take.
+# Only sites with records within `days` of that date on both sides count.
+#   deps: deployments (site, year, start, end: the times they have records); members: every year's saved rows
+#   chain_of(year, site, year of the deployment): the pipeline's baro_chain()
+# One row per step over BARO_STEP_KPA: year, site (a list), before and after (what is read then), step_kpa.
+baro_level_steps <- function(deps, members, chain_of, cfg, days = 30) {
+  cfg$baro_interp <- TRUE
+  near <- days * 86400
+  deps <- deps[!is.na(start) & !is.na(end)]
+  if (!nrow(deps)) return(data.table())
+  years <- range(season_year(c(deps$start, deps$end)))
+  # the group of each site in season y, as baro_chain() takes it: that season's, else the one of its deployment's year
+  saved <- paste(members$year, members$site)
+  group_in <- function(y, site, dep_year) {
+    k <- match(paste(y, site), saved)
+    k <- ifelse(is.na(k), match(paste(dep_year, site), saved), k)
+    paste(members$year[k], members$group[k])
+  }
+  # what is read on one side of the date: the barologger read most, and whose level it is brought to if it only fills in
+  read_as <- function(chain, r, side) {
+    k <- side & nzchar(r$baro_name)
+    if (!any(k)) k <- nzchar(r$baro_name)
+    name <- names(sort(table(r$baro_name[k]), decreasing = TRUE))[1]
+    level <- if (is.null(chain$chain[[1]]$series)) chain$s else chain$p
+    fills <- r$baro_source[k][match(name, r$baro_name[k])] == "fill" && nzchar(level)
+    if (fills) sprintf("%s on the level of %s", name, level) else name
+  }
+  out <- lapply(seq_len(diff(years)) + years[1], function(y) {
+    t0 <- season_start(y)
+    old <- deps[start < t0 & end >= t0 - near][order(-as.numeric(end))][!duplicated(site), .(site, year)]
+    new <- deps[start <= t0 + near & end >= t0][order(start)][!duplicated(site), .(site, year)]
+    old[, group := group_in(y - 1L, site, year)]
+    new[, group := group_in(y, site, year)]
+    both <- merge(old, new, by = "site", suffixes = c("_old", "_new"))
+    t <- seq(t0 - near / 2, t0 + near / 2, by = 3600)
+    rbindlist(lapply(split(both, by = c("group_old", "group_new")), function(s) {
+      a <- chain_of(y - 1L, s$site[1], s$year_old[1])
+      b <- chain_of(y, s$site[1], s$year_new[1])
+      ra <- compensate_chain(t, a$chain, cfg, a$ref)
+      rb <- compensate_chain(t, b$chain, cfg, b$ref)
+      d <- rb$baro_kpa - ra$baro_kpa
+      if (sum(!is.na(d)) < 24) return(NULL)
+      data.table(year = y, site = list(s$site), before = read_as(a, ra, t < t0), after = read_as(b, rb, t >= t0),
+                 step_kpa = stats::median(d, na.rm = TRUE))
+    }))
+  })
+  out <- rbindlist(out)
+  if (nrow(out)) out[abs(step_kpa) > BARO_STEP_KPA] else out
+}
+
+# One of those steps in words, for the problem list.
+baro_step_note <- function(step, cfg) {
+  sites <- step$site[[1]]
+  falls <- step$step_kpa < 0
+  sprintf(
+    paste(
+      "the air pressure used at %s %s by %.2f kPa where this season starts (15 September %d), which %s the depths",
+      "there by about %.0f cm. %s is read before it, %s after it. Choose barologgers on one level, or correct an",
+      "offset, on the Barometric page. Sites: %s"
+    ),
+    n_sites(sites),
+    if (falls) "falls" else "rises",
+    abs(step$step_kpa),
+    step$year - 1L,
+    if (falls) "raises" else "lowers",
+    100 * kpa_to_m(abs(step$step_kpa), NULL, cfg),
+    step$before,
+    step$after,
+    name_some(sites)
+  )
 }

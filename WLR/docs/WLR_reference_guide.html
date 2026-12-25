@@ -403,9 +403,13 @@ T_°C  = (T_°F − 32) × 5/9</div>
 <h3>Barologger offset and drift check</h3>
 <p>On the Barometric page (<i>Offset and drift</i>), any barologger station or serial can be checked against any other (<code>config/baro_corrections.csv</code>: barologger, reference, method check / offset / offset_drift, optional from / to, apply yes / no). The check uses hourly paired differences d = p_baro − p_ref, their daily medians, the median and Hodges–Lehmann estimates of the offset, the Theil–Sen slope for the drift (fit a + b (t − t_mid)), the Mann–Kendall test with the Hamed–Rao correction for autocorrelation, and 95 % intervals from a moving-block bootstrap (30-day blocks, 1000 resamples, fixed seed). An offset counts when it is at least 0.1 kPa and its interval excludes zero; a drift when p &lt; 0.05, its interval excludes zero and it adds up to at least 0.1 kPa over the record. Nothing is changed unless <code>apply</code> is yes; then the barologger's readings become p − a (offset) or p − (a + b (t − t_mid)) (offset_drift). Each check writes <code>output/reports/baro_check_&lt;barologger&gt;_vs_&lt;reference&gt;.html</code> with the question, the data, the equations, the results, plots, the decision and the exact R code used; all results are in <code>audit/baro_checks.csv</code>.</p>
 <h3>Interpolating to the water logger's times</h3>
-<p>Barologgers and water loggers rarely record at the same moment, so the barometric value is interpolated in a straight line between the two nearest readings, across gaps up to <code>baro_max_gap_h = 3</code> hours (or 1.5 × the logging interval, if longer).</p>
+<p>Barologgers and water loggers rarely record at the same moment, so the barometric value is interpolated in a straight line between the two nearest readings, across gaps up to <code>baro_max_gap_h = 3</code> hours (or 1.5 × the logging interval the barologger had at that time, if longer). A barologger set to every 6 hours for two years and to every 30 minutes after that is interpolated in all of them.</p>
 <div class="f">p_baro(t) = p₁ + (p₂ − p₁) × (t − t₁) / (t₂ − t₁)</div>
 <div class="ex"><b>Example.</b> Baro 97.60 kPa at 10:00 and 97.80 kPa at 11:00. A water reading at 10:30 gets 97.60 + 0.20 × 30/60 = <b>97.70 kPa</b>.</div>
+<h3>Groups: which barologger a site is put with</h3>
+<p>The first run of a season puts each site with its nearest barologger, by the workbook's coordinates. A site without coordinates goes with the barologgers from the same raw folder, so give each study area a raw folder of its own. A barologger from another area can stand at another elevation, and every depth compensated with it is then off by a constant (1 kPa is about 10 cm of water).</p>
+<p>A site added to a season later joins, in this order: the group with the suggested name or primary barologger; the group most of the sites around it are in, whatever barologger you chose for them; a new group. A group whose name you type in <i>Which site is in which group</i> gets a suggested barologger on the next run. Groups you have set are never changed. The run lists under Problems which sites it placed, and which have no barologger from their own raw folder.</p>
+<p><strong class="lead">A step between seasons.</strong> Where a site has records just before and just after 15 September, the run compares the air pressure read by the old season's group with the new season's, at the same hours. A difference over 0.3 kPa (about 3 cm of water) is listed under Problems, because the depths step by that much on that day. Choose barologgers on one level for both seasons, or correct an offset (<i>Offset and drift</i>).</p>
 <h3>Primary, secondary and fill-in</h3>
 <p>Each group of sites has a primary barologger per season and optionally a secondary. For every water reading the app tries, in order: the primary; the secondary; then (with <code>baro_fill = TRUE</code>) any other barologger, <b>shifted onto the primary's level</b> so a barologger at a different elevation does not put a step into the water level:</p>
 <div class="f">shift = median( p_primary − p_fill )  over the times both have readings
@@ -421,7 +425,8 @@ p_baro = p_fill + shift</div>
 season = calendar year       otherwise</div>
 <div class="ex"><b>Examples.</b> 2024-10-01 → season (water year) <b>2025</b>. 2025-09-15 11:00 → <b>2025</b>. 2025-09-16 → <b>2026</b>.</div>
 <p>A year with no visit date ends on 15 September; the next year starts where it ended. Records outside every deployment are left out and listed (with counts and dates) under Problems, so you can add the missing deployment on the Deployment history page.</p>
-<p>A logger can be redeployed in a new role: a water logger in some years and a barologger in others (by the workbook's Type). It is then a water logger inside its WLR (or Piezo) deployments and a barologger the rest of the time (a barologger has no removal date), and its barologger records feed that baro station. A workbook row that names a different make from the logger's Baro rows (a Solinst WLR row for a HOBO barologger) is two loggers sharing a short serial, so that row is set aside and listed under Problems. A logger in a <code>baro/</code> folder is always a barologger.</p>
+<p>A logger can be redeployed in a new role: a water logger in some years and a barologger in others (by the workbook's Type). It is then a water logger inside its WLR (or Piezo) deployments and a barologger the rest of the time (a barologger has no removal date), and its barologger records feed that baro station. A workbook row that names a different make from the logger's Baro rows (a Solinst WLR row for a HOBO barologger) is two loggers sharing a short serial, so that row is set aside and listed under Problems.</p>
+<p>A logger with a file in a <code>baro/</code> folder is a barologger, whatever the workbook's Type says, and its files outside the <code>baro/</code> folders are read as a barologger's too. If one of those was recorded in the water, say so: add the logger's deployment for that year on the Deployment history page, or set the file to a water logger on Bring in files. The logger is then a water logger over that file's time, or between the deployment's dates if you give them, and a barologger the rest of the time. Until you do, or set the file to a barologger, the run lists it under Problems.</p>
 
 <h3 id="whole-record-a-site-across-seasons">Whole record: a site across seasons</h3>
 <p>In the Workbench, a site with more than one deployment has a <strong class="ui">Whole record</strong> first in its tree: every deployment there in time order, whichever logger it was, with a <code>serial</code> column. The time between deployments is left empty, never filled; on the chart it is hatched grey and labelled not deployed (the solid grey stays for removed and out-of-water stretches). A correction made on the Whole record goes to the logger of each row. The Site page opens it. It is the same series the run writes to <code>output/corrected/&lt;site&gt;.csv</code>.</p>
@@ -657,6 +662,11 @@ changed, and should be reported as such.</p>
 <td>Barologger offset or drift counted as material at</td>
 <td>0.1 kPa</td>
 <td>code (baro check)</td>
+</tr>
+<tr>
+<td>Two barologgers of a station, or of two seasons, reported when further apart than</td>
+<td>0.3 kPa (about 3 cm of water)</td>
+<td>code (baro groups)</td>
 </tr>
 <tr>
 <td>Air temperature for the hypsometric reduction when none is logged</td>
@@ -905,6 +915,7 @@ changed, and should be reported as such.</p>
 <tr><td>no records inside the deployment dates</td><td>Wrong year, serial or dates in the workbook, or a missing file</td><td>Check the workbook row and 2 Bring in files</td></tr>
 <tr><td>… read below the air pressure, down to −X m</td><td>A failing or frozen sensor, or the wrong barologger</td><td>Compare with a tape check; if the logger is at fault, remove the period or the season</td></tr>
 <tr><td>seam over 0.3 kPa at a baro station</td><td>Two barologgers at one station disagree</td><td>Check elevation and placement; consider a manual offset or another primary</td></tr>
+<tr><td>the air pressure used at N sites falls (or rises) by X kPa</td><td>The new season reads a barologger that is on another level</td><td>Choose barologgers on one level on the Barometric page, or correct an offset</td></tr>
 <tr><td>hobo_without_csv</td><td>An unsupported binary without an export</td><td>Export it from HOBOware (with the time zone in the header)</td></tr>
 <tr><td>unknown pressure unit</td><td>A unit the app does not know</td><td>Re-export in kPa or psi, or set the unit with a Sorting rule</td></tr>
 <tr><td>no_baro flags</td><td>No barometric reading within 3 h</td><td>Add a secondary barologger to the group, or allow fill-ins</td></tr>
