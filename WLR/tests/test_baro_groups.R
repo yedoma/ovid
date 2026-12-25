@@ -1,6 +1,6 @@
 # tests/test_baro_groups.R  --  Which barologger a site is put with, the warning where the air pressure used at a site
-# steps from one season to the next, and barologgers that recorded less often in some seasons than in others. Small
-# projects of two study areas on different levels, run as a whole.
+# steps from one season to the next, barologgers that recorded less often in some seasons than in others, and one that
+# later went into the water. Small projects of two study areas on different levels, run as a whole.
 #   Rscript tests/test_baro_groups.R           (from the WLR folder; also run by tests/run_tests.R)
 
 if (!exists("check")) {
@@ -280,6 +280,97 @@ local({
   check(
     "a fill-in is brought to the primary's level when both record every 6 hours, at different hours",
     identical(r$baro_name, "S") && abs(r$baro_kpa - NORTH) < 1e-9
+  )
+
+  # ---- a barologger in one season, a water logger in the next --------------------------------------------------------
+  # 90000001 hung in the air in 2024, and in the water in 2025, when 90000009 was the barologger
+  air("marsh", "2024", "90000001", hours("2024-06-01", "2024-07-30"), NORTH)
+  water("marsh", "2024", "90000002", hours("2024-06-05", "2024-07-25"), NORTH)
+  water("marsh", "2025", "90000001", summer, NORTH)
+  water("marsh", "2025", "90000002", summer, NORTH)
+  air("marsh", "2025", "90000009", summer, NORTH)
+  set_up <- function(name, table, row) {
+    dir.create(file.path(project(name), "config"), recursive = TRUE, showWarnings = FALSE)
+    fwrite(row, file.path(project(name), "config", table))
+  }
+  about <- function(name) {
+    p <- table_of(name, "output", "audit", "problems.csv")
+    if (nrow(p)) p[grepl("2025/90000001.csv", where, fixed = TRUE)] else data.table()
+  }
+  both_right <- function(name) {
+    d <- depths_of(name, "90000001")
+    nrow(d) == length(summer) && error_of(name, "90000001") < 0.002 && error_of(name, "90000002") < 0.002
+  }
+  run("silent", "marsh")
+  check(
+    "a file outside the baro folders that is read as a barologger's is listed, with what to do",
+    nrow(about("silent")) == 1 && grepl("Deployment history", about("silent")$problem) &&
+      !nrow(depths_of("silent", "90000001"))
+  )
+  set_up("placed", "deployments.csv", data.table(
+    serial = "90000001", year = "2025", site = "Fen", deployed = "", removed = "", T_ST_m = "", T_ST_from_year = "",
+    reference = "", reason = "", author = ""
+  ))
+  run("placed", "marsh")
+  check(
+    "with a deployment added by hand it is a water logger at that site, and still the barologger of the year before",
+    both_right("placed") && identical(unique(depths_of("placed", "90000001")$site), "Fen") && !nrow(about("placed"))
+  )
+  check(
+    "and its water record is not offered as a barologger",
+    identical(groups_of("placed")[year == "2025", primary], "Baro 90000009") &&
+      identical(groups_of("placed")[year == "2025", secondary], "") &&
+      identical(groups_of("placed")[year == "2024", primary], "Baro 90000001")
+  )
+  set_up("ruled", "file_rules.csv", data.table(
+    file = "2025/90000001.csv", action = "water", serial = "", offset_hours = "", reason = "", author = ""
+  ))
+  run("ruled", "marsh")
+  check(
+    "the same with the file set to a water logger on Bring in files, without a deployment",
+    both_right("ruled") && !nrow(about("ruled")) && !nrow(depths_of("ruled", "90000001")[TIMESTAMP < "2025-01-01"])
+  )
+  set_up("said", "file_rules.csv", data.table(
+    file = "2025/90000001.csv", action = "baro", serial = "", offset_hours = "", reason = "", author = ""
+  ))
+  run("said", "marsh")
+  check("a file set to a barologger by hand is not listed", !nrow(about("said")))
+
+  # 95000001 hung in the air in 2024 and in June 2025, and went into the water on 1 July: one file of 2025 has both.
+  # 95000009 is the barologger from 1 July on.
+  june <- hours("2025-06-01", "2025-06-30 23:00")
+  july <- hours("2025-07-01", "2025-07-30")
+  air("creek", "2024", "95000001", hours("2024-06-01", "2024-07-30"), NORTH)
+  both <- c(june, july)
+  hobo("creek", "2025", "95000001", both, NORTH + weather(both) + ifelse(both < july[1], 0, WATER_KPA))
+  water("creek", "2025", "95000002", both, NORTH)
+  air("creek", "2025", "95000009", july, NORTH)
+  set_up("moved", "deployments.csv", data.table(
+    serial = "95000001", year = "2025", site = "Ford", deployed = "2025-07-01", removed = "", T_ST_m = "",
+    T_ST_from_year = "", reference = "", reason = "", author = ""
+  ))
+  run("moved", "creek")
+  check(
+    "one that went into the water half way through a file is a water logger from the date given for it",
+    identical(range(depths_of("moved", "95000001")$TIMESTAMP), range(july)) && error_of("moved", "95000001") < 0.002
+  )
+  check("and the barologger until then", error_of("moved", "95000002") < 0.002)
+
+  # Deployment history corrects a row that the metadata already has for that year, instead of adding one
+  listed <- sheet_metadata(data.table(serial = "95000001", year = 2025L, site = "Creek 1", type = "WLR"))
+  typed <- data.table(
+    serial = "95000001", year = "2025", site = "Ford", deployed = "", removed = "", T_ST_m = "", T_ST_from_year = "",
+    reference = "", reason = "", author = ""
+  )
+  a_file <- data.table(
+    name = "95000001.csv", rel = "2025/95000001.csv", path = "/raw/2025/95000001.csv", serial = "95000001",
+    year = 2025L, first_ts = june[1], last_ts = max(july)
+  )
+  no_rules <- data.table(file = character(), action = character())
+  stay <- function(rows) water_by_hand(a_file, no_rules, rows, build_deployments(listed, rows))
+  check(
+    "a row on Deployment history counts too where the metadata lists the logger that year",
+    nrow(stay(typed)) == 1 && !nrow(stay(typed[0]))
   )
 
   # ---- the air pressure used at a site steps between two seasons -----------------------------------------------------

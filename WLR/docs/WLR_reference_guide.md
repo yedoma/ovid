@@ -289,7 +289,9 @@ season = calendar year + 1 if the time is after 15 Sept 12:00 of that year seaso
 
 A year with no visit date ends on 15 September; the next year starts where it ended. Records outside every deployment are left out and listed (with counts and dates) under Problems, so you can add the missing deployment on the Deployment history page.
 
-A logger can be redeployed in a new role: a water logger in some years and a barologger in others (by the workbook's Type). It is then a water logger inside its WLR (or Piezo) deployments and a barologger the rest of the time (a barologger has no removal date), and its barologger records feed that baro station. A workbook row that names a different make from the logger's Baro rows (a Solinst WLR row for a HOBO barologger) is two loggers sharing a short serial, so that row is set aside and listed under Problems. A logger in a `baro/` folder is always a barologger.
+A logger can be redeployed in a new role: a water logger in some years and a barologger in others (by the workbook's Type). It is then a water logger inside its WLR (or Piezo) deployments and a barologger the rest of the time (a barologger has no removal date), and its barologger records feed that baro station. A workbook row that names a different make from the logger's Baro rows (a Solinst WLR row for a HOBO barologger) is two loggers sharing a short serial, so that row is set aside and listed under Problems.
+
+A logger with a file in a `baro/` folder is a barologger, whatever the workbook's Type says, and its files outside the `baro/` folders are read as a barologger's too. If one of those was recorded in the water, say so: add the logger's deployment for that year on the Deployment history page, or set the file to a water logger on Bring in files. The logger is then a water logger over that file's time, or between the deployment's dates if you give them, and a barologger the rest of the time. Until you do, or set the file to a barologger, the run lists it under Problems.
 
 ### Whole record: a site across seasons
 

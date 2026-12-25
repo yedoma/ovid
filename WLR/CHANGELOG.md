@@ -34,6 +34,17 @@ has would come out differently, and why. Entries before October 2026 are taken f
   other years. Readings without a depth get one. Readings that took another barologger in between now use the group's own,
   which can change their depth by the difference between the two.
 
+**Fixed (a barologger that later went into the water, 2026-12-25)**
+
+- A logger with a file in a `baro/` folder was a barologger for all its files. Its water records of another year gave no
+  depths and counted as air pressure, and a deployment added for it on Deployment history was dropped without a word. The
+  logger is now a water logger in a year for which you added a deployment, if that year's file is outside the `baro/`
+  folders. With a date for when it was deployed or removed, it is a barologger before and after.
+- It is a water logger on Bring in files did nothing for a file of such a logger. It now works.
+- A file outside the `baro/` folders that is read as a barologger's is listed under Problems, with what to do.
+- **Output changes:** Yes, for such loggers: their water records get depths and are no longer used as air pressure. Where
+  other sites took air pressure from them, those depths change too.
+
 **Fixed (.hobo files left out without a word, 2026-12-24)**
 
 - A U20 or U20L `.hobo` file was set aside when any HOBOware export had the same serial number, even the export of another

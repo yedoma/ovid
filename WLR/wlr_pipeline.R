@@ -232,10 +232,24 @@ run_pipeline_steps <- function(cfg = CFG) {
   switching <- redeployed_serials(md, baro_serials, man[kind == "baro", serial])
   baro_serials <- setdiff(baro_serials, switching)
   water_windows <- water_windows_of(md, cfgs$deployments, switching)
+  # a barologger's files outside the baro folders: where the user says that one was recorded in the water, the logger is
+  # a water logger over its time. The others are read as a barologger's, and listed unless the workbook types it Baro.
+  outside <- man[use == TRUE & kind == "water" & serial %in% baro_serials & !is.na(first_ts)]
+  wet <- water_by_hand(outside, cfgs$file_rules, cfgs$deployments, build_deployments(md, cfgs$deployments))
+  typed <- if (nrow(md)) md[type == "Baro", serial]
+  for (f in outside[!path %in% wet$path & !serial %in% typed, rel]) {
+    problem(paste("file", f), paste(
+      "read as a barologger's, because its logger has other files in a baro folder. If it was in the water, add its",
+      "deployment on the Deployment history page, or set the file to a water logger on Bring in files; if it was in",
+      "the air, set it to a barologger there"
+    ))
+  }
+  switching <- union(switching, wet$serial)
+  baro_serials <- setdiff(baro_serials, switching)
+  water_windows <- rbind(water_windows, wet[, .(serial, start, end)])
   in_baro_window <- function(s, t) !in_windows(water_windows, s, t)
   if (length(switching)) say(sprintf("  redeployed between water and baro: %s", paste(switching, collapse = ", ")), col = "fg4")
-  ruled <- man[use == TRUE & kind == "water" & serial %in% baro_serials & name %in% cfgs$file_rules[tolower(action) == "water", file]]
-  man[use == TRUE & serial %in% setdiff(baro_serials, ruled$serial), kind := "baro"]
+  man[use == TRUE & serial %in% baro_serials, kind := "baro"]
 
   # ---- 3. stitch ------------------------------------------------------------------------------------------------
   say("[3/7] stitching each logger", col = "aqua")
@@ -376,17 +390,24 @@ run_pipeline_steps <- function(cfg = CFG) {
   deps <- build_deployments(md, cfgs$deployments)
   water <- setdiff(names(recs), baro_serials)
   if (nrow(deps)) deps <- deps[!serial %in% baro_serials & !(serial %in% switching & type == "Baro")]
+  # the files of a logger as a water logger: for one that changed role, without those it has as a barologger
+  as_water <- function(s) use[serial == s & !(serial %in% switching & kind == "baro")]
   # loggers with records but no deployment in the workbook: one deployment per season of its records, from its first to last record in it
   # (its site: the folder its files of that year are filed in, when it is one folder below the raw folders and not a year,
   #  date or "baro" folder; else "Unlisted <serial>". A deployment sheet row always wins.)
   for (s in setdiff(water, deps$serial)) {
-    tt <- recs[[s]]$TIMESTAMP; sy <- season_year(tt)
+    tt <- recs[[s]]$TIMESTAMP
+    if (s %in% switching) {
+      tt <- tt[!in_baro_window(s, tt)]
+      if (!length(tt)) next
+    }
+    sy <- season_year(tt)
     yrs <- sort(unique(sy[!is.na(sy)]))                                                # the seasons its records fall in, not the folder a download was filed in
     if (!length(yrs)) { yrs <- sort(unique(use[serial == s, year])); yrs <- yrs[!is.na(yrs)] }
     if (!length(yrs)) yrs <- as.integer(format(max(tt), "%Y"))
     win <- vapply(yrs, function(y) { k <- which(sy == y); if (length(k)) range(as.numeric(tt[k])) else c(NA_real_, NA_real_) }, numeric(2))   # each season's first and last record
-    ttl <- use[serial == s & !is.na(title), title][1] %||% ""
-    fs <- use[serial == s]; one <- site_from_folder(fs$path, cfg$raw_dirs)
+    fs <- as_water(s); one <- site_from_folder(fs$path, cfg$raw_dirs)
+    ttl <- fs[!is.na(title), title][1] %||% ""
     st <- vapply(yrs, function(y) { k <- fs[!is.na(first_ts) & season_year(first_ts) <= y & season_year(last_ts) >= y, path]; if (!length(k)) k <- fs[year %in% y, path]
       (if (length(k)) site_from_folder(k, cfg$raw_dirs)) %||% one %||% paste("Unlisted", s) }, "")
     if (has_meta) problem(paste("logger", s), sprintf("not in the metadata workbook or the deployment sheet; processed as '%s' until a site is given (Loggers and metadata > Deployment sheet)", paste(unique(st), collapse = "', '")))
@@ -399,7 +420,7 @@ run_pipeline_steps <- function(cfg = CFG) {
     paste0("No water logger in the raw folders holds readings (", paste(man[kind == "water", paste0(rel, ": ", fifelse(status == "ok", "no readings", gsub("_", " ", status)))], collapse = "; "), "); nothing to compensate"))
   # deployment windows that the workbook leaves open come from the records in that year's folder
   for (i in which(deps$serial %in% water & (is.na(deps$start) | is.na(deps$end)))) {
-    f <- use[serial == deps$serial[i] & year == deps$year[i]]
+    f <- as_water(deps$serial[i])[year == deps$year[i]]
     if (!nrow(f)) next
     if (is.na(deps$start[i])) set(deps, i, "start", suppressWarnings(min(f$first_ts, na.rm = TRUE)))
     if (is.na(deps$end[i])) set(deps, i, "end", suppressWarnings(max(f$last_ts, na.rm = TRUE)))

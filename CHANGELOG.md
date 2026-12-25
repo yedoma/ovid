@@ -11,6 +11,8 @@ The whole bundle at a glance, newest first. Each app and the core have their own
   one season to the next.
 - WLR no longer drops the depths of years in which a barologger recorded every 6 hours, when it was later set to record
   more often.
+- A WLR barologger that later went into the water is now a water logger in that year when you add its deployment. Before,
+  the deployment was dropped without a word and the water record counted as air pressure.
 - **Output changes:** Yes. WLR readings of such years get the depths they lacked. Other depths can change by a constant
   where the run chose the barologger itself; groups that are already set are left as they are. See `WLR/CHANGELOG.md`.
 

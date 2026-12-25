@@ -163,7 +163,7 @@ baro_place_sites <- function(sg, groups, members) {
   sg$groups <- text(sg$groups)
   sg$members <- text(sg$members)
   largest <- function(g) names(sort(table(g), decreasing = TRUE))[1]
-  served <- function(g) paste0(g$primary, if (nzchar(g$secondary)) paste0(", then ", g$secondary))
+  served <- function(g) paste(unique(c(g$primary, if (nzchar(g$secondary)) g$secondary)), collapse = ", then ")
   add <- sg$groups[0]
   said <- character()
 
@@ -251,6 +251,20 @@ BARO_STATION_COLS <- c("serial", "station", "notes")
 redeployed_serials <- function(md, baro_serials, folder_baro = character()) {
   if (is.null(md) || !nrow(md)) return(character())
   setdiff(intersect(baro_serials, md[type != "Baro" & !is.na(serial) & nzchar(serial), serial]), folder_baro)
+}
+# When a barologger was in the water all the same, because the user says so: a file is set to water by hand (rules:
+# file_rules.csv), or Deployment history has a row for the logger in the file's year (rows: deployments.csv).
+#   files: the files outside the baro folders of loggers that are barologgers by their others; deps: build_deployments()
+# One row per stay: the file's path, serial, start and end. The time of the file, inside the deployment's dates if any.
+water_by_hand <- function(files, rules, rows, deps) {
+  set <- rules$file[tolower(rules$action) == "water"]
+  ruled <- files$name %in% set | files$rel %in% set | files$path %in% set
+  listed <- rows[nzchar(serial) & nzchar(year), paste(serial, year)]
+  stays <- deps[type != "Baro" & paste(serial, year) %in% listed, .(serial, year, from = start, to = end)]
+  said <- ruled | paste(files$serial, files$year) %in% paste(stays$serial, stays$year)
+  w <- merge(files[said, .(path, serial, year, first_ts, last_ts)], stays, by = c("serial", "year"), all.x = TRUE)
+  w[, `:=`(start = pmax(first_ts, from, na.rm = TRUE), end = pmin(last_ts + 1, to, na.rm = TRUE))]
+  w[start < end, .(path, serial, start, end)]
 }
 # Workbook rows of those loggers that name a different make from the logger's Baro rows (a Solinst WLR row for a HOBO
 # barologger): two loggers sharing a short serial, not a redeployment. These rows are set aside for that serial.
