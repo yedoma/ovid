@@ -836,14 +836,35 @@ local({ source(file.path(CORE_DIR, "hobo.R"), local = TRUE)
   bits <- function(v, n) rev(as.integer(intToBits(v))[1:n])
   rec <- c(bits(9305, 14), bits(742, 10))                            # 2.41 C, 15.81 psi
   ev <- function(type, secs, n) c(rep(1L, 14), bits(type, 4), bits(n, 4), if (n) bits(secs, 4 * n))
-  st <- c(rep(1L, 16), rep(rec, 6), ev(1, 5, 1), ev(6, 0, 0), ev(0, 34, 2), rep(rec, 6), ev(3, 63, 2), rec, rep(1L, 40))   # 6 records, a download, 6 more, stopped, old memory
-  st <- c(st, rep(1L, (-length(st)) %% 8))
-  f <- tempfile(fileext = ".hobo"); writeBin(c(hdr, packBits(as.integer(matrix(st, 8)[8:1, ]), "raw")), f)
+  st <- c(rep(rec, 6), ev(1, 5, 1), ev(6, 0, 0), ev(0, 34, 2), rep(rec, 6), ev(3, 63, 2), rec, rep(1L, 40))   # 6 records, a download, 6 more, stopped, old memory
+  put <- function(h, st) { st <- c(st, rep(1L, (-length(st)) %% 8)); pad <- 4L * ((length(h) + 5L) %/% 4L) - length(h)   # 0xff to the first 4-byte boundary 2+ bytes on
+    f <- tempfile(fileext = ".hobo"); writeBin(c(h, as.raw(rep(0xff, pad)), packBits(as.integer(matrix(st, 8)[8:1, ]), "raw")), f); f }
+  f <- put(hdr, st)
   d <- hobo_decode(f)
   check("a U20 .hobo is read as a bit stream: launch + start delay + i x interval, events (14 one bits, type, length, seconds) skipped and take no slot, stopped ends it",
         nrow(d) == 12 && identical(format(d$TIMESTAMP[1], "%Y-%m-%d %H:%M"), "2021-08-27 23:00") && identical(format(d$TIMESTAMP[12], "%Y-%m-%d %H:%M"), "2021-08-28 04:30") && !attr(d, "stopped"))
   check("its temperature and pressure follow the logger's calibration (Steinhart-Hart; psi to kPa)",
         abs(d$temp_c[2] - 2.4099) < 0.001 && abs(d$pres_kpa[2] / HOBO_PSI_KPA - 15.81) < 0.05 && attr(d, "serial") == "10279609")
+  # the file's clock (hobo_clock): an interval of 0, and a launch time left over from an earlier launch
+  clock_file <- function(year, interval, copy, utc = c(40, 187, 219, 57), hour = 10, again = 0, stream = st)        # UTC launch 2021-08-27 17:19:53
+    hobo_decode(put(c(charToRaw("HOBO"), tlv(0x05, charToRaw("HOBO U20-001-04 Water Level")), tlv(0x06, charToRaw("10279609")), tlv(0x07, as.raw(c(20, year, 8, 27, hour, 19, 53, 0))),
+           tlv(0x08, as.raw(c(0, 0, interval))), tlv(0x22, as.raw(c(1, again, 0, 16, utc, 0, 178, 39, copy))), tlv(0x14, charToRaw("GMT-07:00")), tlv(0x31, f32(cal))), stream))
+  span <- function(d) format(d$TIMESTAMP[c(1, nrow(d))], "%Y-%m-%d %H:%M")
+  z <- clock_file(21, c(0, 0), c(14, 16)); n <- clock_file(21, c(7, 8), c(7, 8))
+  check("an interval of 0 is taken from the launch record (one hour), and said; a file with an interval keeps its own and says nothing",
+        identical(span(z), c("2021-08-27 23:00", "2021-08-28 10:00")) && attr(z, "interval_s") == 3600 && grepl("3600 s", attr(z, "clock_note")) &&
+          identical(span(n), c("2021-08-27 23:00", "2021-08-28 04:30")) && is.null(attr(n, "clock_note")))
+  s <- clock_file(20, c(7, 8), c(7, 8))
+  check("a launch time left over from an earlier launch gives way to the UTC one, on the clock of the zone the file states, and is said",
+        identical(span(s), span(n)) && attr(s, "utc_offset_h") == -7 && grepl("2020-08-27 10:19", attr(s, "clock_note")))
+  a <- clock_file(21, c(7, 8), c(7, 8), hour = 6, again = 2)                         # launched at 06:19, and again at 10:19
+  check("a logger launched twice in one day: the mark in the launch record tells, though the two launch times are only hours apart",
+        identical(span(a), span(n)) && attr(a, "utc_offset_h") == -7 && grepl("2021-08-27 06:19", attr(a, "clock_note")))
+  e <- clock_file(20, c(7, 8), c(7, 8), again = 2, stream = c(rep(1L, 64), st[43:length(st)]))
+  check("a file saved after a launch, before its first record, holds none: the erased start ends it, and the previous deployment's memory after it is not read as its own",
+        !is.null(e) && nrow(e) == 0 && !attr(e, "stopped") && grepl("earlier launch", attr(e, "clock_note")))
+  o <- clock_file(21, c(7, 8), c(7, 8), utc = c(0, 0, 0, 0))
+  check("a UTC launch time that was never set is not used", identical(span(o), span(n)) && is.na(attr(o, "utc_offset_h")) && is.null(attr(o, "clock_note")))
   writeBin(charToRaw("not a hobo file"), f); check("a file that is not a .hobo, or another model, gives NULL (its CSV export is needed)", is.null(hobo_decode(f)))
   # a real U20 file with events mid-file (a download: coupler attached and detached, host connected), then stopped, against its
   # HOBOware export (serial neutralized): events skipped bit for bit, every record and value as HOBOware gives it, old memory left out

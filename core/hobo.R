@@ -5,7 +5,8 @@
 # against the HOBOware CSV exported from the same files (core/tests: hobo_decode).
 #   Header: "HOBO", then records 0x88 tag length value. Tag 0x05 the model, 0x06 the serial, 0x07 the launch time (year as
 #   two bytes b0*100+b1, then month, day, hour, minute, second), 0x08 the logging interval in seconds (big-endian), 0x22
-#   bytes 5 to 8 the launch time in UTC (seconds since 2000-01-01; with tag 0x07 it gives the clock's UTC offset), bytes 9 to 11 the start delay in seconds, 0x14 the time zone text, 0x31 the calibration (big-endian float32s).
+#   bytes 5 to 8 the launch time in UTC (seconds since 2000-01-01; with tag 0x07 it gives the clock's UTC offset), bytes 9 to 11 the start delay in seconds,
+#   bytes 12 and 13 the interval again (see hobo_clock), 0x14 the time zone text, 0x31 the calibration (big-endian float32s).
 #   Data: after the header's 0xff padding, a bit stream (most significant bit first) of 24-bit records and of events. A
 #   record is a 14-bit pressure count x then a 10-bit thermistor count, then 8 bits of battery voltage when that channel
 #   was logged (the third of the channel flags in tag 0x0b; skipped here). An event is 14 one bits (a count no record can hold),
@@ -30,24 +31,52 @@ hobo_header <- function(b) {
     v <- if (n) b[(i + 3L):(i + 2L + n)] else raw(); h[[as.character(tag)]] <- c(h[[as.character(tag)]], list(v)); i <- i + 3L + n }
   list(h = h, data_start = i) }
 hobo_be <- function(r) sum(as.integer(r) * 256^(rev(seq_along(r)) - 1))
+# The stream of records and events, as bits: it starts on the first 4-byte boundary two or more bytes after the header, and
+# only the 0xff up to there is padding. A file saved just after a new launch, before its first record, goes on with erased
+# bytes and then the previous deployment's memory: the erased bytes end the stream, as in HOBOware's export, which has no rows.
+hobo_bits <- function(b, at) { s <- 4L * ((at + 4L) %/% 4L) + 1L
+  if (s > length(b)) integer() else as.integer(matrix(rawToBits(b[s:length(b)]), 8L)[8:1, ]) }
+
+# The clock a file's records are counted from, for both readers below: launch (the logger's clock, less the start delay),
+# offset (that clock's hours from UTC), delay and interval (seconds), and note (what was put right, for the file list).
+#   Interval: tag 0x08; a file can hold an earlier one too, and the last is the launch's (as HOBOware reads it). Where it is
+#   0, bytes 12 and 13 of tag 0x22 still have it: in 998 of 998 files with an interval they are the same number. HOBOware's
+#   own export of such a file gives every record one time.
+#   Launch: tag 0x07 is on the logger's clock, tag 0x22 is in UTC. A logger that was launched again can keep the earlier
+#   launch in tag 0x07. Byte 2 of tag 0x22 is then 2 (in 18 of 1,006 files, 0 in the others) and UTC is right: the first
+#   time in HOBOware's export of the 6 that have one is this launch and delay, to the second. Two launch times further
+#   apart than any time zone, the UTC one later, are read the same way.
+hobo_clock <- function(h) {
+  lt <- as.integer(h[["7"]][[1]]); launch <- ISOdatetime(lt[1] * 100 + lt[2], lt[3], lt[4], lt[5], lt[6], lt[7], tz = "UTC")
+  r <- if (is.null(h[["34"]])) raw() else h[["34"]][[1]]
+  iv <- hobo_be(h[["8"]][[length(h[["8"]])]]); off <- NA_real_; note <- character()
+  if (iv == 0 && length(r) >= 13 && hobo_be(r[12:13]) > 0) {
+    iv <- hobo_be(r[12:13]); note <- sprintf("the file gives its interval as 0; %g s taken from its launch record", iv) }
+  if (length(r) >= 8 && hobo_be(r[5:8]) > 0) {
+    utc <- as.POSIXct("2000-01-01", tz = "UTC") + hobo_be(r[5:8]); again <- r[2] == as.raw(2)
+    off <- round(as.numeric(difftime(launch, utc, units = "hours")) * 4) / 4
+    if (again || !isTRUE(abs(off) <= 14)) {
+      off <- NA_real_
+      if (again || isTRUE(utc > launch)) {
+        z <- if (is.null(h[["20"]])) NA_real_ else parse_offset(rawToChar(h[["20"]][[1]][h[["20"]][[1]] != as.raw(0)]))   # core util.R
+        note <- c(note, sprintf("the file still holds an earlier launch (%s); times follow its UTC launch time", format(launch, "%Y-%m-%d %H:%M")))
+        off <- if (is.na(z)) 0 else z; launch <- utc + off * 3600 } } }
+  list(launch = launch, offset = off, delay = if (length(r) >= 11) hobo_be(r[9:11]) else 0, interval = iv, note = paste(note, collapse = "; ")) }
 
 # The records of a .hobo file as a data.table (TIMESTAMP in the logger's clock, pres_kpa, temp_c), with attributes model,
-# serial, zone (the time zone text the file holds), utc_offset_h (the clock's offset, from the launch time in UTC), interval_s and stopped (TRUE when the stream ended at something not
-# understood, so the later records are missing). NULL for a model it cannot read.
+# serial, zone (the time zone text the file holds), utc_offset_h (the clock's offset, from the launch time in UTC), interval_s, stopped (TRUE when the stream ended at something not
+# understood, so the later records are missing) and, where the file's clock was put right, clock_note. NULL for a model it cannot read.
 hobo_decode <- function(path) {
   b <- readBin(path, "raw", file.size(path)); hh <- hobo_header(b); if (is.null(hh)) return(NULL); h <- hh$h
   txt <- function(tag) if (is.null(h[[tag]])) NA_character_ else trimws(rawToChar(h[[tag]][[1]][h[[tag]][[1]] != as.raw(0)]))
   model <- txt("5"); if (is.na(model) || !grepl(HOBO_DECODE_MODELS, model) || is.null(h[["49"]]) || is.null(h[["7"]]) || is.null(h[["8"]])) return(NULL)
-  lt <- as.integer(h[["7"]][[1]]); launch <- ISOdatetime(lt[1] * 100 + lt[2], lt[3], lt[4], lt[5], lt[6], lt[7], tz = "UTC")
-  iv <- hobo_be(h[["8"]][[length(h[["8"]])]]);   # a file can hold an earlier interval too: the last one is the launch's (as HOBOware reads it)
-  delay <- if (!is.null(h[["34"]]) && length(h[["34"]][[1]]) >= 11) hobo_be(h[["34"]][[1]][9:11]) else 0
+  ck <- hobo_clock(h); iv <- ck$interval
   cr <- h[["49"]][[1]]; cal <- readBin(cr, "numeric", n = length(cr) %/% 4, size = 4, endian = "big")
-  bits <- as.integer(matrix(rawToBits(b[hh$data_start:length(b)]), 8L)[8:1, ]); N <- length(bits)
+  bits <- hobo_bits(b, hh$data_start); N <- length(bits)
   rd <- function(p, n) if (n) sum(bits[p:(p + n - 1L)] * 2^((n - 1L):0)) else 0
   phys <- function(x, t) { L <- log(t / (1023 - t)); Tc <- 1 / (3.35371024e-3 + 2.78596313e-4 * L + 4.15849337e-6 * L^2 + 1.35850424e-7 * L^3) - 273.15
     c(cal[1] + cal[2] * Tc + cal[3] * x + cal[4] * Tc^2 + cal[5] * x^2 + cal[6] * x * Tc, Tc) }
-  p <- 1L; while (p + 3L <= N && all(bits[p:(p + 3L)] == 1L)) p <- p + 4L      # the header's 0xff padding
-  ch <- vapply(h[["11"]] %||% list(), function(v) length(v) > 0 && as.integer(v[1]) == 1L, NA); extra <- 8L * max(0L, sum(ch) - 2L)   # battery: 8 more bits a record
+  p <- 1L; ch <- vapply(h[["11"]] %||% list(), function(v) length(v) > 0 && as.integer(v[1]) == 1L, NA); extra <- 8L * max(0L, sum(ch) - 2L)   # battery: 8 more bits a record
   X <- numeric(); C <- numeric(); stopped <- FALSE; k <- 0L
   while (p + 23L <= N) {
     if (all(bits[p:(p + 13L)] == 1L)) {                              # an event: skipped, it takes no slot
@@ -57,10 +86,9 @@ hobo_decode <- function(path) {
     k <- k + 1L; X[k] <- x; C[k] <- t; p <- p + 24L + extra }
   v <- if (k) vapply(seq_len(k), function(i) phys(X[i], C[i]), numeric(2)) else matrix(numeric(), 2)
   P <- v[1, ]; Tt <- v[2, ]
-  out <- data.table::data.table(TIMESTAMP = launch + delay + (seq_along(P) - 1) * iv, pres_kpa = P * HOBO_PSI_KPA, temp_c = Tt)
-  utc <- if (!is.null(h[["34"]]) && length(h[["34"]][[1]]) >= 8) as.POSIXct("2000-01-01", tz = "UTC") + hobo_be(h[["34"]][[1]][5:8]) else NA
-  off <- round(as.numeric(difftime(launch, utc, units = "hours")) * 4) / 4; if (!isTRUE(abs(off) <= 14)) off <- NA_real_   # the logger clock's offset from UTC
-  attr(out, "utc_offset_h") <- off; attr(out, "model") <- model; attr(out, "serial") <- txt("6"); attr(out, "zone") <- txt("20"); attr(out, "interval_s") <- iv; attr(out, "stopped") <- stopped
+  out <- data.table::data.table(TIMESTAMP = ck$launch + ck$delay + (seq_along(P) - 1) * iv, pres_kpa = P * HOBO_PSI_KPA, temp_c = Tt)
+  if (nzchar(ck$note)) attr(out, "clock_note") <- ck$note
+  attr(out, "utc_offset_h") <- ck$offset; attr(out, "model") <- model; attr(out, "serial") <- txt("6"); attr(out, "zone") <- txt("20"); attr(out, "interval_s") <- iv; attr(out, "stopped") <- stopped
   out }
 
 # ---- Other HOBO models (U12-008, U24-001, TidbiT UTBI-001) --------------------------------------------------------------
@@ -103,19 +131,16 @@ hobo_decode_more <- function(path) {
     if (!length(k) || sum(on[1:4]) != length(k)) return(NULL)                    # a channel that is not a thermistor probe: not read
     fields <- rep(12L, length(k)); extra <- if (length(on) >= 5 && on[5]) 8L else 0L; first <- 12L
   } else { if (sum(on) != 3L || length(h[["49"]]) < 3) return(NULL); fields <- c(16L, 16L, 12L); extra <- 0L; first <- 16L }
-  lt <- as.integer(h[["7"]][[1]]); launch <- ISOdatetime(lt[1] * 100 + lt[2], lt[3], lt[4], lt[5], lt[6], lt[7], tz = "UTC")
-  iv <- hobo_be(h[["8"]][[length(h[["8"]])]])
-  delay <- if (!is.null(h[["34"]]) && length(h[["34"]][[1]]) >= 11) hobo_be(h[["34"]][[1]][9:11]) else 0
-  s0 <- 4L * ((hh$data_start + 4L) %/% 4L) + 1L                       # padding: the stream starts on the first 4-byte boundary
-  bits <- as.integer(matrix(rawToBits(b[s0:length(b)]), 8L)[8:1, ]); N <- length(bits)   # two or more bytes after the header
+  ck <- hobo_clock(h); iv <- ck$interval
+  bits <- hobo_bits(b, hh$data_start); N <- length(bits)
   rd <- function(p, n) sum(bits[p:(p + n - 1L)] * 2^((n - 1L):0))
-  p <- 1L; t0 <- launch + delay
+  p <- 1L; t0 <- ck$launch + ck$delay
   W <- sum(fields) + extra; off <- cumsum(c(0L, fields))[seq_along(fields)]
   rows <- list(); k <- 0L; stopped <- FALSE
   while (p + W - 1L <= N) {
     if (all(bits[p:(p + first - 1L)] == 1L)) {                       # an event: skipped, it takes no slot
       ty_ <- rd(p + first, 4L); n <- rd(p + first + 4L, 4L); if (ty_ == 15) break
-      if (ty_ == 2 && k == 0L && n) t0 <- launch + rd(p + first + 8L, 4L * n)   # started (button or set time): seconds after the launch
+      if (ty_ == 2 && k == 0L && n) t0 <- ck$launch + rd(p + first + 8L, 4L * n)   # started (button or set time): seconds after the launch
       p <- p + first + 8L + 4L * n; if (ty_ == 3) break; next }
     k <- k + 1L; rows[[k]] <- vapply(seq_along(fields), function(j) rd(p + off[j], fields[j]), 0); p <- p + W }
   if (p + W - 1L > N && k > 0 && p <= N && !all(bits[p:N] == 1L)) stopped <- TRUE
@@ -133,8 +158,7 @@ hobo_decode_more <- function(path) {
     nm <- if (grepl("UTBI-001", model)) "temp_c" else paste0("temp_c_", make.unique(lb))
     for (j in seq_len(ncol(M))) data.table::set(out, j = nm[j], value = tt[, j])
   }
-  utc <- if (!is.null(h[["34"]]) && length(h[["34"]][[1]]) >= 8) as.POSIXct("2000-01-01", tz = "UTC") + hobo_be(h[["34"]][[1]][5:8]) else NA
-  offh <- round(as.numeric(difftime(launch, utc, units = "hours")) * 4) / 4; if (!isTRUE(abs(offh) <= 14)) offh <- NA_real_
-  attr(out, "utc_offset_h") <- offh; attr(out, "model") <- model; attr(out, "serial") <- txt("6"); attr(out, "zone") <- txt("20")
+  if (nzchar(ck$note)) attr(out, "clock_note") <- ck$note
+  attr(out, "utc_offset_h") <- ck$offset; attr(out, "model") <- model; attr(out, "serial") <- txt("6"); attr(out, "zone") <- txt("20")
   attr(out, "interval_s") <- iv; attr(out, "stopped") <- stopped; attr(out, "out_of_range") <- oor
   out }

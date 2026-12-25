@@ -42,12 +42,11 @@ stitch_serial <- function(files, cfg) {
   dt[, .ord := NULL]
   if (!nrow(dt)) return(NULL)
   vals <- intersect(VALUE_COLS, names(dt))
-  # For mixed U24 downloads keep complete export rows, then decoded rows, then incomplete exports.
-  mixed <- any(grepl("U24-001", files$model)) &&
-    any(files$format == "hobo_csv")
+  # Where exports overlap a .hobo file (or, for a U24, each other): complete export rows first, then decoded rows, then incomplete exports.
+  mixed <- any(files$format == "hobo_csv") && (any(files$format == "hobo_decoded") || any(grepl("U24-001", files$model)))
   if (mixed) {
     exports <- files$path[files$format == "hobo_csv"]
-    dt[, .priority := as.integer(source_file %in% exports) * ifelse(u24_complete(dt), 1L, -1L)]
+    dt[, .priority := as.integer(source_file %in% exports) * ifelse(complete_rows(dt), 1L, -1L)]
     setorderv(dt, c("TIMESTAMP", ".priority", ".rank"), c(1L, -1L, -1L))
     dt[, .priority := NULL]
   } else setorderv(dt, c("TIMESTAMP", ".rank"), c(1L, -1L))
@@ -56,7 +55,7 @@ stitch_serial <- function(files, cfg) {
   dt <- remove_rows(dt, which(dup), "stitch", "duplicate_record", "identical record in a repeat download; one copy kept", detail = "summary")
   clash <- duplicated(dt$TIMESTAMP)                       # same time, different values: the newest download (first after sorting) wins
   if (any(clash)) dt <- remove_rows(dt, which(clash), "stitch", "overlap_conflict",
-                                    if (mixed) "U24 overlap, preferring a complete export then decoded data"
+                                    if (mixed) "another file has a different value at this time; a complete export row was kept first, then the .hobo file's"
                                   else "another file has a different value at this time; the newest download was kept",
                                     detail = "summary")
   stopifnot(nrow(dt) + sum(dup) + sum(clash) + n_bad + n_stray + n_reset == n_read)

@@ -111,7 +111,7 @@ read_hobo_decoded <- function(path, header_only = FALSE) {
                   ec = if (conductivity) "uS/cm" else NA_character_)
   if (header_only) return(list(meta = meta))
   d <- if (conductivity) hobo_decode_more(path) else hobo_decode(path)
-  if (is.null(d) || !nrow(d)) stop("no records could be read from this .hobo file")
+  if (is.null(d) || (!nrow(d) && isTRUE(attr(d, "stopped")))) stop("no records could be read from this .hobo file")
   if (conductivity && (!all(is.finite(d$ec_low_us)) || !all(is.finite(d$ec_full_us)) ||
                        !all(is.finite(d$temp_c)))) {
     stop("Incomplete U24 calibration. Export the file from HOBOware.")
@@ -124,7 +124,9 @@ read_hobo_decoded <- function(path, header_only = FALSE) {
   } else {
     data.table(TIMESTAMP = stamp, pres = d$pres_kpa, temp = d$temp_c)
   }
-  meta <- c(meta, list(interval_s = attr(d, "interval_s"), first = min(out$TIMESTAMP), last = max(out$TIMESTAMP), rows = nrow(out)))
+  span <- if (nrow(out)) range(out$TIMESTAMP) else as.POSIXct(c(NA, NA), tz = "UTC")      # none: saved before its first record
+  meta <- c(meta, list(interval_s = attr(d, "interval_s"), first = span[1], last = span[2], rows = nrow(out)))
+  meta$clock_note <- attr(d, "clock_note")                             # only when present (core hobo_clock)
   list(meta = meta, data = out, events = empty_events()) }
 
 # ---- Solinst .xle (XML) ---------------------------------------------------------

@@ -8,6 +8,13 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 - A failed save keeps edits pending. GS and RS long tables now draw 28-pixel rows in Shiny. GS preserves heights on reversed lines and checks elevation IDs.
 
+**Fixed (WLR .hobo files left out without a word, 2026-12-24)**
+
+- WLR set a U20 `.hobo` file aside for any export with the same serial number, even another year's. It now reads the file
+  unless an export holds every one of its readings. Files with an interval of 0 or an earlier launch time are read at the
+  right times.
+- **Output changes:** WLR can gain readings, and depths where a barologger's file had been left out. See `WLR/CHANGELOG.md`.
+
 **Added (GS Reference and imports, 2026-12-16)**
 
 - GS shows survey plots from Reference and checks electrode fields in the table import preview.

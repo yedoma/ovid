@@ -126,8 +126,8 @@ The app reads every file under the raw folders and records its size, checksum (M
 | Status                    | Meaning                                                                     | Read?           |
 |---------------------------|-----------------------------------------------------------------------------|-----------------|
 | ok                        | A file that will be read                                                    | yes             |
-| paired_hobo               | A `.hobo` with a HOBOware CSV export of the same download. The CSV is read. | no              |
-| companion_csv             | A Solinst CSV beside its `.xle` (or the reverse)                            | one of the pair |
+| paired_hobo               | A `.hobo` whose readings are all in a HOBOware CSV export. The CSV is read. | no              |
+| companion_csv             | A Solinst CSV beside its `.xle` (or the reverse), or a HOBOware CSV whose rows all have one time, beside its `.hobo` | one of the pair |
 | hobo_without_csv          | An unsupported binary model without a CSV export. Export it from HOBOware (Bulk Export in HOBOware Pro for many files). | no              |
 | temperature_logger        | A HOBO with temperature but no pressure or conductivity channel (its CSV, the `.hobo` beside it, or a temperature-only model such as the U12). Read by ovid GT, not WLR. | no              |
 | duplicate_file            | Byte-identical to another file (same MD5)                                   | no              |
@@ -696,9 +696,17 @@ The app has three views of the same project, data and edits: **Simple**, a field
 
 ### HOBO .hobo files
 
-U20 and U20L .hobo files are read directly when there is no HOBOware CSV export beside them: their header gives the launch time, start delay, logging interval and the logger's own calibration, and each record gives temperature (Steinhart-Hart) and absolute pressure. Checked against the HOBOware export of 200 downloads, 99.4% of values were identical.
+U20, U20L and U24-001 .hobo files are read directly. The header gives the launch time, start delay, logging interval and the logger's own calibration. Each record gives temperature (Steinhart-Hart) with absolute pressure (U20 and U20L) or with both conductivity ranges (U24-001).
 
-WLR also reads U24-001 conductivity and temperature directly. A matching export takes precedence when it covers all timestamps with both conductivity ranges and temperature. On partial overlaps, WLR prefers complete CSV rows and retains decoded readings for gaps. It uses exported specific conductance where available and calculates the remaining values from conductivity and temperature. The U24 checks used synthetic records. The 200-download comparison above applies only to the pressure loggers.
+A HOBOware CSV export is read in place of its .hobo file when it has a complete reading at every one of the file's times. The export of another download can have the same serial number, so it does not stand in: the .hobo file is then read itself, and the list of raw files says so. Where an export covers part of a download, complete CSV rows come first and the .hobo file gives the rest. WLR uses exported specific conductance where available and calculates the remaining values from conductivity and temperature.
+
+Checked against the HOBOware exports of 926 downloads (9.9 million readings). In every one, the median difference is at most 0.0005 kPa for pressure and 0.03 µS/cm for conductivity, which is the rounding of the export.
+
+Three kinds of file need care:
+
+- A file can give its logging interval as 0, and HOBOware's export then gives every row the same time. WLR takes the interval from the file's launch record and reads the .hobo file in place of that export.
+- A logger that was launched again can keep its earlier launch time in the file. The times then follow the launch time in UTC, which the file also holds.
+- A file saved after a launch but before its first record has no readings of its own, and is listed as no_data_rows. What follows its header is left over from the deployment before.
 
 ### Configuration
 
