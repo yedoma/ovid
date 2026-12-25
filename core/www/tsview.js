@@ -29,6 +29,7 @@
   function esc(s){ return String(s).replace(/[&<>"]/g, function(c){ return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
   function fd(t){ var d = new Date(t * 1000); return d.getUTCDate() + ' ' + MON[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); }
   function ft(t){ var d = new Date(t * 1000); return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); }
+  function fday(t){ return ft(t).slice(0, 10); }
   function fiso(t){ return ft(t).replace(' ', 'T'); }
   function fv(v, dg){ return v == null || !isFinite(v) ? '\u2014' : (v < 0 ? '\u2212' : '') + Math.abs(v).toFixed(dg == null ? 2 : dg); }
   function nice(lo, hi, n){ var sp = hi - lo; if (!(sp > 0)) { var a = Math.abs(lo) || 1; lo -= a / 2; hi += a / 2; sp = hi - lo; }
@@ -48,8 +49,11 @@
     if (step >= DAY) return day + (first ? ' ' + d.getUTCFullYear() : '');
     var hm = pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()); return first || (d.getUTCHours() === 0) ? day + ' ' + hm : hm; }
 
-  // the key of the period a time falls in, and the period's start and length
-  function bkey(t, a){ if (a === 'half') return Math.floor(t / 1800); if (a === 'hourly') return Math.floor(t / 3600); if (a === 'daily') return Math.floor(t / DAY);
+  // the key of the period a time falls in, and the period's start and length. end: records are stamped at the end of
+  // their interval, so one stamped 00:00 belongs to the day, month and year that just ended
+  function bkey(t, a, end){ if (a === 'half') return Math.floor(t / 1800);
+    if (a === 'hourly') return Math.floor(t / 3600);
+    if (end && t % DAY === 0) t -= 1; if (a === 'daily') return Math.floor(t / DAY);
     var d = new Date(t * 1000); return a === 'monthly' ? d.getUTCFullYear() * 12 + d.getUTCMonth() : d.getUTCFullYear(); }
   function bspan(k, a){ if (a === 'half') return [k * 1800, 1800]; if (a === 'hourly') return [k * 3600, 3600]; if (a === 'daily') return [k * DAY, DAY];
     if (a === 'monthly') { var s = Date.UTC(Math.floor(k / 12), k % 12, 1) / 1000; return [s, Date.UTC(Math.floor(k / 12), k % 12 + 1, 1) / 1000 - s]; }
@@ -60,7 +64,7 @@
     var src = s[key] || s.v, T = [], Vv = [], ok = [], cur = null, sum = 0, n = 0, i;
     function push(){ if (cur === null) return; var sp = bspan(cur, a), want = sp[1] / Math.max(P.step, 1);
       T.push(sp[0] + sp[1] / 2); Vv.push(n ? (s.sum ? sum : sum / n) : null); ok.push(n >= MIN[a] * want); }
-    for (i = 0; i < s.t.length; i++) { var k = bkey(s.t[i], a); if (k !== cur) { push(); cur = k; sum = 0; n = 0; } var y = src[i]; if (y != null && isFinite(y)) { sum += y; n++; } }
+    for (i = 0; i < s.t.length; i++) { var k = bkey(s.t[i], a, P.d.stamp_end); if (k !== cur) { push(); cur = k; sum = 0; n = 0; } var y = src[i]; if (y != null && isFinite(y)) { sum += y; n++; } }
     push(); return (s._agg[ck] = {t: T, v: Vv, ok: ok, bins: true, label: a === 'half' ? 'half-hourly' : a}); }
 
   function Plot(el){ var self = this; this.el = el; this.id = el.id; this.H = +el.getAttribute('data-h') || 200; this.span = 91; this.c = null; this.close = null; this.d = null;
@@ -98,6 +102,12 @@
   // the window: span days around c (the latest records when c is not set), kept inside the record
   P.win = function(){ var r = this.rng(), w = Math.min(this.span * DAY, r[1] - r[0] || DAY), c = this.c == null ? r[1] - w / 2 : this.c;
     var a = Math.max(r[0], Math.min(c - w / 2, r[1] - w)); this.c = a + w / 2; return [a, a + w]; };
+  // the first and last day of the view, for its heading, its caption and its file names. With stamp_end a day ends with
+  // the record stamped 00:00, so a view that ends there ends with the day before; so does a first record stamped so
+  P.days = function(){ var w = this.win(), first = this.rng()[0], end = this.d.stamp_end;
+    function day(t){ return end && Math.round(t) % DAY === 0 ? t - 1 : t; }
+    return [w[0] <= first ? day(w[0]) : w[0], day(w[1])];
+  };
   P.zoom = function(f, at){ var w = this.win(), ns = Math.max(0.25, Math.min(this.full() / DAY, this.span * f)); if (at != null) this.c = at + (this.c - at) * ns / this.span; this.span = ns; this.draw(); };
   P.pos = function(e){ var r = this.cv.getBoundingClientRect(); return {x: e.clientX - r.left, y: e.clientY - r.top, w: r.width}; };
   // the view so far, for Back (Backspace); kept short
@@ -311,7 +321,7 @@
     if (!hit) opts.unshift('<option selected>' + spanTxt + '</option>');
     this.ctl.innerHTML = '<button type="button" class="btn btn-default" data-tsv-go="prev" title="Back by most of the window">\u2039</button><button type="button" class="btn btn-default" data-tsv-go="next" title="Forward by most of the window">\u203a</button>' +
       '<select data-tsv-span title="How much of the record the plot shows">' + opts.join('') + '</select><span class="dim">' + (O.agg === 'raw' ? 'as recorded' : O.agg === 'half' ? (this.step < 1800 ? 'half-hourly means' : this.step > 1800 ? 'as recorded (records are further apart than half an hour)' : 'half-hourly') : O.agg + (d.series.some(function(s){ return s.sum; }) ? ' totals' : ' means')) +
-      ' \u00b7 ' + fd(v0) + ' to ' + fd(v1) + (d.zone ? ' \u00b7 ' + esc(d.zone) : '') + '</span><span class="sp"></span><button type="button" class="btn btn-default" data-tsv-go="saveimg" title="Save the plot as an image: journal column, double column or slide">Save image</button><button type="button" class="btn btn-default" data-tsv-go="savedata" title="Save the data behind the plot as CSV">Save data</button><button type="button" class="btn btn-default" data-tsv-go="hist" title="Previous view (Backspace)"' + (this.hist.length ? '' : ' disabled') + '>\u2190 Back</button><span class="dim">drag \u2192 zooms in, \u2190 zooms out \u00b7 Shift + drag selects \u00b7 click a point \u00b7 Shift + click adds \u00b7 wheel zooms \u00b7 drag the time axis or strip to move \u00b7 double-click: whole record \u00b7 \u2190 \u2192 move the selection \u00b7 + \u2212 zoom \u00b7 Enter: look closer</span>';
+      ' \u00b7 ' + this.days().map(fd).join(' to ') + (d.zone ? ' \u00b7 ' + esc(d.zone) : '') + '</span><span class="sp"></span><button type="button" class="btn btn-default" data-tsv-go="saveimg" title="Save the plot as an image: journal column, double column or slide">Save image</button><button type="button" class="btn btn-default" data-tsv-go="savedata" title="Save the data behind the plot as CSV">Save data</button><button type="button" class="btn btn-default" data-tsv-go="hist" title="Previous view (Backspace)"' + (this.hist.length ? '' : ' disabled') + '>\u2190 Back</button><span class="dim">drag \u2192 zooms in, \u2190 zooms out \u00b7 Shift + drag selects \u00b7 click a point \u00b7 Shift + click adds \u00b7 wheel zooms \u00b7 drag the time axis or strip to move \u00b7 double-click: whole record \u00b7 \u2190 \u2192 move the selection \u00b7 + \u2212 zoom \u00b7 Enter: look closer</span>';
     if (d.series.some(function(s){ return s.raw; }) && O.ghost) notes.push('dashed: the ghost of the raw data');
     if (d.binned) notes.push('sent as half-hourly means; every record is in the Workbench');
     this.note.textContent = notes.filter(function(x, i){ return x && notes.indexOf(x) === i; }).join(' \u00b7 ');
@@ -368,16 +378,16 @@
   P.saveImage = function(key){ var p = PRESETS[key], d = this.d; if (!p || !d) return; var cv = document.createElement('canvas'), lines = this.captionLines(), keepHx = this.hx;
     this.hx = null; this.print = {w: p.w, h: p.h, s: p.s, cv: cv, cap: 18 + 13 * lines.length, lines: lines}; try { this.draw(); } finally { this.print = null; this.hx = keepHx; }
     var a = document.createElement('a'); a.href = cv.toDataURL('image/png'); a.download = this.fileName(p.tag) + '.png'; document.body.appendChild(a); a.click(); a.remove(); this.draw(); };
-  P.captionLines = function(){ var d = this.d, w = this.win(), s = [];
-    s.push((d.site ? d.site + ', ' : '') + ft(w[0]).slice(0, 10) + ' to ' + ft(w[1]).slice(0, 10) + (d.zone ? ' (' + d.zone + ')' : '') + '. ' + (O.agg === 'raw' || (O.agg === 'half' && this.step >= 1800) ? 'As recorded' : (O.agg === 'half' ? 'Half-hourly' : O.agg.charAt(0).toUpperCase() + O.agg.slice(1)) + (d.series.some(function(x){ return x.sum; }) ? ' totals' : ' means')) + (d.level ? ', processing level ' + d.level : '') + '.');
+  P.captionLines = function(){ var d = this.d, s = [];
+    s.push((d.site ? d.site + ', ' : '') + this.days().map(fday).join(' to ') + (d.zone ? ' (' + d.zone + ')' : '') + '. ' + (O.agg === 'raw' || (O.agg === 'half' && this.step >= 1800) ? 'As recorded' : (O.agg === 'half' ? 'Half-hourly' : O.agg.charAt(0).toUpperCase() + O.agg.slice(1)) + (d.series.some(function(x){ return x.sum; }) ? ' totals' : ' means')) + (d.level ? ', processing level ' + d.level : '') + '.');
     if (d.caption) s.push(d.caption); return s; };
   P.printFinish = function(c, W, H, CAP, v0, v1, C){ var d = this.d, P0 = this.print;
     c.fillStyle = C.fg; c.font = '600 12px ' + C.font; c.textAlign = 'left'; c.textBaseline = 'top'; c.fillText(d.title || d.series.map(function(s){ return s.name; }).join(', '), this.L, 8);
     c.fillStyle = C.fg4; c.font = '500 10.5px ' + C.font; c.textAlign = 'center'; c.fillText('Time' + (d.zone ? ' (' + d.zone + ')' : ''), this.L + (W - this.L - this.R) / 2, H - 16);
     c.textAlign = 'left'; c.fillStyle = C.fg4; c.font = '10px ' + C.font; var y = H + 8, self = this;
     P0.lines.forEach(function(l){ var words = String(l).split(' '), cur = ''; words.forEach(function(wd){ var t = cur ? cur + ' ' + wd : wd; if (c.measureText(t).width > W - self.L - self.R && cur) { c.fillText(cur, self.L, y); y += 13; cur = wd; } else cur = t; }); if (cur) { c.fillText(cur, self.L, y); y += 13; } }); };
-  P.fileName = function(tag){ var d = this.d, w = this.win(), base = d.file || ('ovid_' + (d.series[0] ? d.series[0].key || d.series[0].name : 'plot'));
-    return (base + '_' + ft(w[0]).slice(0, 10) + '_' + ft(w[1]).slice(0, 10) + (tag ? '_' + tag : '')).replace(/[^A-Za-z0-9_.-]+/g, '_'); };
+  P.fileName = function(tag){ var d = this.d, base = d.file || ('ovid_' + (d.series[0] ? d.series[0].key || d.series[0].name : 'plot'));
+    return (base + '_' + this.days().map(fday).join('_') + (tag ? '_' + tag : '')).replace(/[^A-Za-z0-9_.-]+/g, '_'); };
   // Save data: the records behind the plot as CSV (UTF-8, ISO times with the zone in the column name, a QC column)
   P.saveData = function(){ var d = this.d; if (!d || !d.series.length) return; var tz = (d.zone || 'UTC').replace(/\s+/g, ''), s0 = d.series[0], head = ['timestamp_' + tz.toLowerCase()], i, k;
     d.series.forEach(function(s){ head.push(s.name + (s.unit ? ' (' + s.unit + ')' : '')); }); head.push('qc');
