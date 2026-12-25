@@ -225,7 +225,7 @@ group("5b. Wind direction is averaged on the circle")
 check("a mean of 359, 0 and 1 degree is north, not 120", { m <- circ_mean_deg(c(359, 0, 1)); m < 1e-9 || m > 360 - 1e-9 })
 check("the Yamartino spread is 0 for a steady wind and about 104 degrees for opposite winds", yamartino_sd(rep(90, 10)) < 1e-6 && abs(yamartino_sd(c(0, 180)) - 103.92) < 0.1)
 check("the resultant of two equal winds from 350 and 10 degrees blows from north at 10 cos 10", { r <- wind_resultant(c(10, 10), c(350, 10)); abs(r[["speed"]] - 9.848) < 0.001 && (r[["dir"]] < 1e-6 || r[["dir"]] > 360 - 1e-6) })
-wt <- as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (0:47)
+wt <- as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (1:48)
 wdt <- data.table(station = "W1", stream = "t", logger_id = "1", TIMESTAMP = wt, wind_speed = 5, wind_dir = rep(c(359, 1), 24))
 wp <- derive_products(wdt, list(sites = data.table(station = "W1", snow_sensor_height_m = NA)), list(min_complete = 0.5, water_year_start_month = 10))
 check("the daily wind direction is north and the spread and resultant are written", all(wp$daily$wind_dir < 1 | wp$daily$wind_dir > 359) && all(c("wind_dir_sd_calc", "wind_speed_resultant_calc", "wind_dir_resultant_calc") %in% names(wp$daily)) && all(abs(wp$daily$wind_speed_resultant_calc - 5 * cos(pi / 180)) < 0.001))
@@ -243,9 +243,13 @@ check("normal days and nights raise none of them", !any(fl5[check %in% c("sw_abo
 ce <- function(a, b, cc, U, Ta) exp(-a * U * (1 - atan(b * Ta) + cc))
 check("the undercatch constants are Table 2 of Kochendorfer et al. (2017), gauge height and 10 m", identical(unname(UNDERCATCH$single_alter), c(0.0348, 1.366, 0.779, 7.2)) && identical(unname(UNDERCATCH$unshielded), c(0.0785, 0.729, 0.407, 7.2)) &&
       identical(unname(UNDERCATCH$single_alter_10m), c(0.0281, 1.628, 0.837, 9)) && identical(unname(UNDERCATCH$unshielded_10m), c(0.0623, 0.776, 0.431, 9)) && CE_SIGMA == 0.2)
-dpd <- derive_products(data.table(station = "D", stream = "t", logger_id = "1", TIMESTAMP = as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (0:47), air_temp = 20, rh = c(rep(50, 24), rep(100, 24))), list(sites = data.table(station = "D", snow_sensor_height_m = NA)), list(min_complete = 0.5, water_year_start_month = 10))
+dpd <- derive_products(data.table(station = "D", stream = "t", logger_id = "1",
+                                  TIMESTAMP = as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (1:48), air_temp = 20,
+                                  rh = c(rep(50, 24), rep(100, 24))),
+                       list(sites = data.table(station = "D", snow_sensor_height_m = NA)),
+                       list(min_complete = 0.5, water_year_start_month = 10))
 local({
-  tm <- as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (0:23)
+  tm <- as.POSIXct("2022-06-01", tz = "UTC") + 3600 * (1:24)
   sw <- c(rep(0, 6), 100, 400, rep(800, 8), 400, 100, rep(0, 6))
   so <- c(rep(0, 6), 60, 120, rep(160, 8), 120, 60, rep(0, 6)) # high reflection at low sun
   da <- derive_products(data.table(station = "A", stream = "t", logger_id = "1", TIMESTAMP = tm, sw_in = sw, sw_out = so),
@@ -307,8 +311,11 @@ toa5(file.path(raw, "H.dat"), "99006", vapply(1:48, function(i) row(format(d0 + 
 toa5(file.path(raw, "D.dat"), "99006", vapply(0:5, function(i) row(format(d0 + i * 86400, "%Y-%m-%d %H:%M:%S"), i, 20 + i, 60), ""), table = "Daily")
 r <- run(raw, proj); d <- load_station_all("99006", proj)
 check("both tables are joined into one record", nrow(attr(d, "tables")) == 2 && nrow(d) == 54)
-check("on a day both tables cover, the shorter interval is used", !any(d[stream == "Daily" & as.Date(TIMESTAMP) %in% as.Date(c("2022-03-01", "2022-03-02")), !is.na(air_temp)]))
-check("days only the coarser table covers are kept", sum(d[stream == "Daily", !is.na(air_temp)]) == 3)
+from_daily <- record_day(d[stream == "Daily" & !is.na(air_temp), TIMESTAMP])
+check("on a day both tables cover, the shorter interval is used",
+      !any(from_daily %in% as.Date(c("2022-03-01", "2022-03-02"))))
+check("days only the coarser table covers are kept",
+      identical(from_daily, as.Date(c("2022-02-28", "2022-03-03", "2022-03-04", "2022-03-05"))))
 broken_table <- function() {   # the Daily table cannot be read: the record is built from the rest, and the problem list says so
   real <- load_station; on.exit(assign("load_station", real, envir = globalenv()))
   assign("load_station", function(station, stream, ...) if (grepl("Daily", stream)) stop("damaged file") else real(station, stream, ...), envir = globalenv())
@@ -343,7 +350,7 @@ fa <- if (file.exists(file.path(proj, "output", "audit", "file_audit.csv"))) fre
 check("each array of a CR10X file has its own row in the file audit, and adds up", nrow(fa) >= 1 && all(grepl("#", fa[used == TRUE, file])) && all(fa[used == TRUE, reconciles]) && sum(fa$in_output, na.rm = TRUE) == 20)
 
 group("9. Weighing gauges")
-t <- seq(as.POSIXct("2023-01-01", tz = "UTC"), by = 1800, length.out = 48 * 20)
+t <- seq(as.POSIXct("2023-01-01 00:30", tz = "UTC"), by = 1800, length.out = 48 * 20)
 b <- cumsum(ifelse(seq_along(t) %% 48 == 10, 2, 0)); b[seq_along(t) > 48 * 10] <- b[seq_along(t) > 48 * 10] - 300 + 0     # 2 mm a day; emptied on day 11
 b <- b + 400; b[200] <- b[200] - 0.3                                                                                     # a small dip (evaporation / noise) must not count
 g <- c(list(station = "G", stream = "T", gauge_type = "geonor"), as.list(GAUGE_DEFAULTS$geonor), list(manual_servicing = "")); g$bucket_col <- "b"; g$noise_mm <- "0"; g$smooth_records <- "1"
@@ -895,7 +902,8 @@ local({
         nrow(app$sp_cs_plot(daily, "Air temperature", "all")$d) == 2L &&
         identical(app$sp_cs_plot(daily[1], "Rain and snow", "30")$d$rain, 0))
   summary_rows <- data.table(station = c("A", "A", "B"), stream = c("one", "two", "one"), records = c(5, 1, 3),
-                             first = c("2021-05-03", "", "unknown"), last = c("2021-05-04 12:15", "", "2030-01-01"))
+                             first = c("2021-05-03 00:30", "", "unknown"),
+                             last = c("2021-05-04 12:15", "", "2030-01-01"))
   check("Export uses complete station intervals and reports an unavailable period when none are valid",
         identical(app$cs_station_dates(summary_rows)$period, as.Date(c("2021-05-03", "2021-05-04"))) &&
         is.null(app$cs_station_dates(summary_rows[3])$period))
@@ -978,7 +986,8 @@ local({                                                               # between 
   daily <- list(`A__T` = mk(0), `B__T` = mk(2), `C__T` = mk(-1, sea), `D__T` = mk(1, bump))
   FLAGS$list <- list(); neighbour_checks(daily, CFG); f <- rbindlist(FLAGS$list); FLAGS$list <- list()
   check("a station departing from the others for a few days is flagged for those days; a steady or seasonal difference is not",
-    nrow(f) >= 1 && all(f$station == "D") && any(f$start == "2022-07-10 00:00:00" & f$end == "2022-07-14 23:59:59") && all(f$check == "differs_from_other_stations")) })
+    nrow(f) >= 1 && all(f$station == "D") && all(f$check == "differs_from_other_stations") &&
+      any(f$start == "2022-07-10 00:00:01" & f$end == "2022-07-15 00:00:00")) })
 if (requireNamespace("callr", quietly = TRUE)) local({                  # a run from the app, in its own R process (core runner.R)
   source(file.path(CORE_DIR, "runner.R"), local = TRUE)
   bg <- function(proj, cancel_first = FALSE) { cf <- tempfile(); if (cancel_first) file.create(cf); of <- tempfile()
@@ -1123,6 +1132,7 @@ group("7c. Damaged files, the golden project and the formulas")
 local(source(file.path(.app, "tests", "test_bad_files.R"), local = TRUE))     # damaged raw files: a clear problem or flag, never a stop or a silent loss
 local(source(file.path(.app, "tests", "test_golden.R"), local = TRUE))        # the golden project: a whole run against accepted outputs
 local(source(file.path(.app, "tests", "test_formulas.R"), local = TRUE))      # derived values against FAO-56's worked example and hand-computed cases
+local(source(file.path(.app, "tests", "test_days.R"), local = TRUE))         # the day a record stamped 00:00 counts for
 group("7b. Station names and text in any language or encoding")
 local({ nm <- c(dene = "\u0141\u0131\u0301\u0131\u0301ta\u0131\u0328\u0131\u0328 X\u0173\u0301\u0119\u0301", order = "a\u0328\u0301 a\u0301\u0328 o\u0328\u0300",
                 syllabics = "\u14c0\u1426\u1403\u152d\u140d\u140f\u1423", cjk = "\u6c14\u8c61\u7ad9", emoji = "\u2744\ufe0f \U0001F321", units = "W/m\u00b2 \u00b0C \u00b5mol")
@@ -1182,8 +1192,10 @@ local({                                                               # CR10X do
   check("a serial in the file name wins; a file at the top of a raw folder is named from its file name",
         identical(guess_cr10x_id(f("MET_X", "CR10X_16454_NA100.dat"), r), "CR10X_16454") && identical(guess_cr10x_id(f("CR10X_site_final_storage_1.dat"), r), "CR10X_SITE")) })
 local({ h <- paste(readLines(file.path(.app, "home.R"), warn = FALSE), collapse = "\n")       # Home's daily table failed on some stations (archive stress test, 31 Oct)
-  fl <- data.table(start = as.POSIXct(c("2017-11-20", "2018-01-10", "2018-01-10"), tz = "UTC"), end = as.POSIXct(c("2017-11-22", "2018-01-10", "2018-01-12"), tz = "UTC"))
-  fd <- fl[, { a <- as.numeric(as.Date(substr(start, 1, 10))); z <- as.numeric(as.Date(substr(end, 1, 10)))
+  fl <- data.table(start = as.POSIXct(c("2017-11-20 00:30", "2018-01-10 00:30", "2018-01-10 00:30"), tz = "UTC"),
+                   end = as.POSIXct(c("2017-11-23 00:00", "2018-01-10 12:00", "2018-01-12 12:00"), tz = "UTC"))
+  fd <- fl[, { a <- as.numeric(record_day(parse_time(start)))
+    z <- as.numeric(record_day(parse_time(end)))
     .(day = as.Date(if (is.na(a) || is.na(z)) numeric() else seq(a, max(a, z), by = 1))) }, by = seq_len(nrow(fl))]
   check("Home expands flagged stretches into days for every station (seq() of Dates gave integer days in some groups and the table failed)",
         nrow(fd) == 7 && grepl("seq(a, max(a, z), by = 1)", h, fixed = TRUE)) })

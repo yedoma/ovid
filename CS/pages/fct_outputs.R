@@ -14,7 +14,7 @@ cs_station_dates <- function(stations) {
   last <- cs_station_time(stations$last)
   valid <- !is.na(stations$records) & stations$records > 0 & is.finite(first) & is.finite(last) & last >= first
   list(first = first, last = last, valid = valid,
-       period = if (any(valid)) as.Date(c(min(first[valid]), max(last[valid])), tz = "UTC") else NULL)
+       period = if (any(valid)) record_day(c(min(first[valid]), max(last[valid]))) else NULL)
 }
 
 # A self-contained copy of the app plus the current output, ready to publish
@@ -102,7 +102,7 @@ STAT_WHAT <- c("Mean" = "mean", "Minimum" = "min", "Maximum" = "max", "Median" =
 stat_of <- function(x, what) { ok <- !is.na(x); if (what == "n") return(as.numeric(sum(ok))); if (what == "miss") return(round(100 * mean(!ok), 1)); if (!any(ok)) return(NA_real_)
   signif(switch(what, mean = mean(x[ok]), min = min(x[ok]), max = max(x[ok]), median = stats::median(x[ok]), sum = sum(x[ok]), sd = stats::sd(x[ok])), 5) }
 stat_breakdown <- function(d, p, by, what, units = NULL) {
-  t <- d$TIMESTAMP
+  t <- record_day(d$TIMESTAMP)
   lab <- switch(by, year = as.character(year(t)), month = month.abb[month(t)], wy = as.character(year(t) + (month(t) >= 10)))
   lev <- if (by == "month") month.abb[month.abb %in% lab] else sort(unique(lab))
   u <- if (is.null(units)) rep(NA_character_, length(p)) else unname(units[p])
@@ -114,13 +114,15 @@ stat_breakdown <- function(d, p, by, what, units = NULL) {
 one_report_format <- function(formats) if (identical(as.character(formats), "html")) "html" else "pdf"
 # Plot and explore shades a battery below this many volts (a usual low-voltage warning for 12 V loggers)
 LOW_BATT_V <- 11.5
-# means over a coarser time step; wind direction is averaged as a direction
+# means over a coarser time step, dated by the start of their hour, day (record_day(), R/derived.R) or month; wind
+# direction is averaged as a direction
 aggregate_records <- function(dt, params, res, fun = "auto") {
   if (res == "raw" || !nrow(dt)) return(dt)
   t <- dt$TIMESTAMP
+  day <- record_day(t)
   bin <- switch(res, hour = as.POSIXct(floor(as.numeric(t) / 3600) * 3600, origin = "1970-01-01", tz = "UTC"),
-                day = as.POSIXct(floor(as.numeric(t) / 86400) * 86400, origin = "1970-01-01", tz = "UTC"),
-                month = as.POSIXct(paste0(format(t, "%Y-%m", tz = "UTC"), "-01"), tz = "UTC"))
+                day = day_start(day),
+                month = as.POSIXct(paste0(format(day, "%Y-%m"), "-01"), tz = "UTC"))
   d <- dt[, c(intersect(c("station", "stream", "logger_id"), names(dt)), params), with = FALSE][, TIMESTAMP := bin]
   circ <- function(x) { x <- x[!is.na(x)]; if (!length(x)) return(NA_real_)
     (atan2(mean(sin(x * pi / 180)), mean(cos(x * pi / 180))) * 180 / pi) %% 360 }

@@ -87,7 +87,7 @@ cs_home_server <- function(input, output, session, outs, pd, cur, st_shown, E, s
     st <- function(p) { if (is.null(p)) return(NULL); v <- as.numeric(w[[p]]); v <- v[!is.na(v)]; if (!length(v)) NULL else list(m = mean(v), lo = min(v), hi = max(v)) }
     a <- st(cc$air); r <- st(cc$rh); ws <- st(cc$wind); g <- st(cc$gust); n <- st(cc$rn)
     m <- if (nrow(o$meta)) o$meta[station == k$station & stream == k$stream] else data.table(); fl <- if (nrow(o$flags)) o$flags[station == k$station & stream == k$stream] else data.table()
-    sub30 <- paste("last 30 days to", format(max(w$TIMESTAMP), "%Y-%m-%d"))
+    sub30 <- paste("last 30 days to", format(record_day(max(w$TIMESTAMP))))
     tagList(
       if (!is.null(a)) ovid_kpi("Air temperature", f1(a$m), "\u00b0C", paste0("min ", f1(a$lo), " \u00b7 max ", f1(a$hi))),
       if (!is.null(r)) ovid_kpi("Relative humidity", f1(r$m, 0), "%", paste0("min ", f1(r$lo, 0), " \u00b7 max ", f1(r$hi, 0))),
@@ -104,7 +104,8 @@ cs_home_server <- function(input, output, session, outs, pd, cur, st_shown, E, s
     tagList(if (!is.null(cc$air)) span(class = "badge", style = "margin-right:6px", paste(cc$air, "+ neighbour mean")),
             checkboxGroupInput("hm_chips", NULL, choices = ex, selected = ex, inline = TRUE)) })
   sendp <- function(id, series) { d <- dat(); wb <- list(key = "station", value = tab()$station, params = vapply(series, `[[`, "", "key"))
-    session$onFlushed(function() ts_view_send(session, id, d$TIMESTAMP, series, zone = "logger time", wb = wb), once = TRUE) }
+    session$onFlushed(function() ts_view_send(session, id, d$TIMESTAMP, series, zone = "logger time", wb = wb,
+                                              stamp_end = TRUE), once = TRUE) }
   ser <- function(p, unit = "", name = p, ref = NULL) list(name = name, key = p, unit = unit, v = as.numeric(dat()[[p]]), ref = ref)
   observe({ req(identical(input$nav, "Home")); d <- dat(); cc <- cols(); nb <- nbr()
     s <- list(); if (!is.null(cc$air)) s[[1]] <- ser(cc$air, "\u00b0C", "Air temperature", if (!is.null(nb)) list(name = paste0("mean of ", nb$n, " other station", if (nb$n > 1) "s"), v = nb$v))
@@ -116,7 +117,8 @@ cs_home_server <- function(input, output, session, outs, pd, cur, st_shown, E, s
     if (!is.null(cc$rn)) sendp("hm_rn", list(ser(cc$rn, "W/m\u00b2", "Net radiation"))) })
 
   daily <- reactive({ d <- dat(); cc <- cols(); k <- tab(); req(nrow(d))
-    x <- data.table(Day = as.Date(d$TIMESTAMP)); add <- function(p, nm) if (!is.null(p)) x[, (nm) := as.numeric(d[[p]])]
+    x <- data.table(Day = record_day(d$TIMESTAMP))
+    add <- function(p, nm) if (!is.null(p)) x[, (nm) := as.numeric(d[[p]])]
     add(cc$air, "a"); add(cc$rh, "r"); add(cc$wind, "w"); add(cc$rn, "n")
     s <- function(v, f, dg) { v <- v[!is.na(v)]; if (length(v)) round(f(v), dg) else NA_real_ }
     out <- x[, c(list(Records = .N),
@@ -124,8 +126,11 @@ cs_home_server <- function(input, output, session, outs, pd, cur, st_shown, E, s
                  if ("r" %in% names(x)) list(r_mean = s(r, mean, 0)), if ("w" %in% names(x)) list(w_mean = s(w, mean, 1)),
                  if ("n" %in% names(x)) list(n_mj = round(s(n, mean, 3) * 0.0864, 2))), by = Day]    # mean W/m2 x 86400 s / 1e6 = MJ/m2 per day
     fl <- outs()$flags; fl <- if (nrow(fl)) fl[station == k$station & stream == k$stream] else data.table()
-    fd <- if (nrow(fl)) fl[, { a <- as.numeric(as.Date(substr(start, 1, 10))); z <- as.numeric(as.Date(substr(end, 1, 10)))   # days as doubles: seq() of Dates gave
-        .(day = as.Date(if (is.na(a) || is.na(z)) numeric() else seq(a, max(a, z), by = 1))) }, by = seq_len(nrow(fl))][, .N, by = day]   # integer days in some groups (Home failed)
+    # days as doubles: seq() of Dates gave integer days in some groups (Home failed)
+    fd <- if (nrow(fl)) fl[, { a <- as.numeric(record_day(parse_time(start)))
+        z <- as.numeric(record_day(parse_time(end)))
+        .(day = as.Date(if (is.na(a) || is.na(z)) numeric() else seq(a, max(a, z), by = 1)))
+      }, by = seq_len(nrow(fl))][, .N, by = day]
       else data.table(day = as.Date(character()), N = integer())
     out[, `QA/QC` := { n <- fd$N[match(Day, fd$day)]; ifelse(is.na(n), "ok", paste(n, "flagged")) }]
     setnames(out, c("a_mean", "a_min", "a_max", "r_mean", "w_mean", "n_mj"), c("Mean \u00b0C", "Min \u00b0C", "Max \u00b0C", "RH %", "Wind m/s", "Rn MJ/m\u00b2"), skip_absent = TRUE)

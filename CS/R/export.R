@@ -59,9 +59,7 @@ flagged_station <- function(station, stream, project_dir, from = NULL, to = NULL
     if (nrow(rem)) { r <- rem[column == v]; if (nrow(r)) { hit <- fmt_ts(dt$TIMESTAMP) %in% r$timestamp; if (any(hit)) { f[hit] <- "R"; any_flag <- TRUE } } }
     if (any_flag) { f[f == "" & is.na(dt[[v]])] <- "M"; set(out, j = paste0(v, "_flag"), value = f) } }
   out[, source_file := basename(dt$source_file)]
-  if (!is.null(from)) out <- out[TIMESTAMP >= as.POSIXct(format(from), tz = "UTC")]
-  if (!is.null(to)) out <- out[TIMESTAMP < as.POSIXct(format(as.Date(to) + 1), tz = "UTC")]
-  out[]
+  out[in_days(TIMESTAMP, from, to)]
 }
 
 # One station table (or a whole station): what it is, every parameter at a glance (grouped, as daily means), statistics for each parameter, and what was removed or flagged.
@@ -89,9 +87,15 @@ station_report_doc <- function(station, stream, project_dir, groups = default_gr
   title <- if (whole) dt$station[1] else paste0(dt$station[1], "  /  ", dt$stream[1])
   vals <- setdiff(names(dt), META_COLS); nv <- vals[vapply(vals, function(v) is.numeric(dt[[v]]) && any(!is.na(dt[[v]])), logical(1))]
   ov <- NULL; st_tab <- NULL; cov <- NULL
-  if (length(nv)) { dd <- dt[, lapply(.SD, function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)), by = .(TIMESTAMP = as.POSIXct(format(as.Date(TIMESTAMP)), tz = "UTC")), .SDcols = nv]
-    dd[, `:=`(station = dt$station[1], stream = dt$stream[1])]; g <- param_group(nv, groups)
-    cov <- try_or(rpt_availability(dt, nv, stats::setNames(g, nv), "TIMESTAMP", GB), NULL, paste0(title, ": report availability chart left out"))
+  if (length(nv)) {
+    mean_of <- function(x) if (all(is.na(x))) NA_real_ else mean(x, na.rm = TRUE)
+    dd <- dt[, lapply(.SD, mean_of), by = .(TIMESTAMP = day_start(record_day(TIMESTAMP))), .SDcols = nv]
+    dd[, `:=`(station = dt$station[1], stream = dt$stream[1])]
+    g <- param_group(nv, groups)
+    dt[, .day := record_day(TIMESTAMP)]
+    cov <- try_or(rpt_availability(dt, nv, stats::setNames(g, nv), ".day", GB), NULL,
+                  paste0(title, ": report availability chart left out"))
+    dt[, .day := NULL]
     st_tab <- try_or(rpt_stats(dt, nv, stats::setNames(g, nv)), NULL, paste0(title, ": report statistics table left out"))
     ov <- try_or(rpt_overview(melt(dd[, c("TIMESTAMP", nv), with = FALSE], id.vars = "TIMESTAMP", variable.name = "parameter", value.name = "value")[, `:=`(group = g[match(as.character(parameter), nv)], time = TIMESTAMP)],
                                 GB, paste0("Parameter overview  -  ", gsub("  ", " ", title)), ylim = if (!is.null(lims)) lims[unit == dt$station[1], .(parameter = key, lo, hi)]), NULL, paste0(title, ": report overview charts left out"))       # every parameter as a small chart, grouped, paged
@@ -110,7 +114,8 @@ station_report_doc <- function(station, stream, project_dir, groups = default_gr
   sens_t <- if (nrow(cd)) { keep <- c("raw_column", "parameter", "group", "unit", "process", if (nz(cd$measured_by)) "measured_by", if (nz(cd$program_interval)) "program_interval"); unique(cd[, intersect(keep, names(cd)), with = FALSE]) } else NULL
   rem_t <- if (nrow(idx)) idx[, .(rule, values = entries)][, .(values = sum(values)), by = rule][order(-values)] else NULL
   flg_t <- if (nrow(fl)) fl[, .(values = sum(as.numeric(records))), by = check][order(-values)] else NULL
-  fr <- format(min(dt$TIMESTAMP), "%Y-%m-%d"); to <- format(max(dt$TIMESTAMP), "%Y-%m-%d")
+  fr <- format(record_day(min(dt$TIMESTAMP)))
+  to <- format(record_day(max(dt$TIMESTAMP)))
   rpt_doc(report_title(ro, title, name = dt$station[1], from = fr, to = to, app = "CS"),
           report_subtitle(ro, paste0(fr, " to ", to, "  |  logger time as recorded"), name = dt$station[1], from = fr, to = to, app = "CS"), list(
     rpt_cards(c(records = nrow(dt), loggers = uniqueN(dt$logger_id), `parameters with values` = length(nv),
@@ -209,8 +214,8 @@ build_export <- function(project_dir, keys, zipfile, from = NULL, to = NULL, fla
     stop(structure(class = c("ovid_ask_zone", "error", "condition"), list(message = "None of these stations has a UTC offset in Station details. Which zone were their loggers set to?", call = NULL, n = length(so))))
   for (i in seq_len(nrow(keys))) { st <- keys$station[i]; sm <- keys$stream[i]; kk <- safe_name(paste(st, sm, sep = "__")); progress(i, nrow(keys), paste(st, sm))
     if (netcdf) { dir.create(file.path(root, "netcdf"), showWarnings = FALSE); station_netcdf(st, sm, project_dir, file.path(root, "netcdf", paste0(kk, ".nc")), from, to, estimate, hide_accepted) }
-    d <- if (flags) flagged_station(st, sm, project_dir, from, to, flag_scheme, estimate, hide_accepted) else { x <- load_station(st, sm, project_dir)
-      if (!is.null(from)) x <- x[TIMESTAMP >= as.POSIXct(format(from), tz = "UTC")]; if (!is.null(to)) x <- x[TIMESTAMP < as.POSIXct(format(as.Date(to) + 1), tz = "UTC")]; x }
+    d <- if (flags) flagged_station(st, sm, project_dir, from, to, flag_scheme, estimate, hide_accepted) else
+      load_station(st, sm, project_dir)[in_days(TIMESTAMP, from, to)]
     if (!is.na(out_offset)) { o <- so[[st]]; if (is.na(o)) o <- unzoned_offset
       if (is.na(o)) left_alone <- c(left_alone, st) else { d[, TIMESTAMP := TIMESTAMP + (out_offset - o) * 3600]; d[, time_zone := sprintf("UTC%+g", out_offset)]
         setcolorder(d, intersect(c("station", "stream", "TIMESTAMP", "time_zone"), names(d))) } }
@@ -249,7 +254,9 @@ build_export <- function(project_dir, keys, zipfile, from = NULL, to = NULL, fla
     if (netcdf) "netcdf/          each station table as CF-1.10 / ACDD-1.3 NetCDF: times in UTC, CF standard names, every value with its WMO code as CF flags.",
     if (summaries) c("summaries/       daily, monthly and water-year values (given only when enough records are present),", "                 and the precipitation tables for weighing gauges.",
                      "                 Daily evapotranspiration (et0_fao56_mm, FAO-56 Penman-Monteith; et_pt_mm, Priestley-Taylor) where the station has the inputs and a latitude;",
-                     "                 vwc_..._liquid_only marks days the soil froze (a dielectric probe then sees the liquid water only)."),
+                     "                 vwc_..._liquid_only marks days the soil froze (a dielectric probe then sees the liquid water only).",
+                     "                 A record stamped 00:00 counts for the day that just ended: loggers stamp a",
+                     "                 record at the end of its interval."),
     if (report) paste0("reports/         one report per station table (", paste(toupper(formats), collapse = " and "), ")."),
     if (length(cmp)) "composites/      every combined record (Combined records): one parameter from several stations, as the last run built it; each value names its station.",
     if (nrow(probs)) "problems.csv     parts of this export that could not be made (a report, a chart), and why.",

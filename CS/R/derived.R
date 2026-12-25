@@ -2,9 +2,26 @@
 # Part of Ovid Core // CS. Sourced by cs_pipeline.R; not meant to be run on its own.
 
 # Derived variables and daily / monthly / water-year summaries of one station table (output/derived/).
-# A day is the calendar date of the timestamp. A value is given only when at least min_complete of the
+# A day ends with the record stamped 00:00 (record_day() below). A value is given only when at least min_complete of the
 # expected records (or days) are present.
 TOTAL_RX <- "^(rain|precip)|_Tot$|_mm_Tot|^et0?_"
+
+# The day a record counts for. A Campbell logger stamps a record at the end of its interval (CRBasic, DataInterval), so
+# a record stamped exactly 00:00:00 holds the last interval of the day that just ended: the last half hour of a
+# half-hourly table, all of a daily one. A record stamped a fraction of a second later belongs to the new day.
+record_day <- function(t) as.Date(t) - as.integer(as.numeric(t) %% 86400 == 0)
+
+# Whether each record belongs to the days from..to, both included (NULL: no limit on that side).
+in_days <- function(t, from = NULL, to = NULL) {
+  day <- record_day(t)
+  keep <- rep(TRUE, length(t))
+  if (!is.null(from)) keep <- keep & day >= as.Date(from)
+  if (!is.null(to)) keep <- keep & day <= as.Date(to)
+  keep
+}
+
+# 00:00 at the start of a day, as a time: how a daily value is dated where a time is needed.
+day_start <- function(day) as.POSIXct(as.numeric(day) * 86400, origin = "1970-01-01", tz = "UTC")
 
 # A wind direction is a compass angle, so its mean is taken on the circle: 359, 0 and 1 degree average to 0, not to 120. The
 # mean direction is that of the average unit vector (the method the US EPA prefers); Yamartino (1984) gives the spread, and
@@ -84,7 +101,7 @@ derive_products <- function(dt, cfgs, cfg) {
     if (dc$corrected) { d[, snow_dist_tc_calc := round(dc$dist, 3)]; made <- c(made, "snow_dist_tc_calc") } }
   cols <- setdiff(names(d), c("TIMESTAMP", if ("albedo_calc" %in% names(d)) "albedo")); tot <- grepl(TOTAL_RX, cols, ignore.case = TRUE)   # a logger's albedo is a ratio: its mean is not the day's albedo
   step <- stats::median(diff(as.numeric(d$TIMESTAMP))); per_day <- if (is.finite(step) && step > 0) max(1, round(86400 / step)) else 1
-  d[, Date := as.Date(TIMESTAMP)]
+  d[, Date := record_day(TIMESTAMP)]
   dirc <- grepl(WIND_DIR_RX, cols)
   f_val <- function(x, is_tot, is_dir = FALSE) if (all(is.na(x))) NA_real_ else if (is_tot) sum(x, na.rm = TRUE) else if (is_dir) circ_mean_deg(x) else mean(x, na.rm = TRUE)
   # 6 significant digits, after 12: a mean on a rounding boundary (1.293875) differs in its last bits between x86_64 and arm64, and

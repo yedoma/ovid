@@ -35,15 +35,17 @@
     keep <- intersect(isolate(input$ex_params), v)
     updateSelectizeInput(session, "ex_params", choices = list(`Common parameters` = as.list(mapped), `Raw columns` = as.list(setdiff(v, mapped))),
                          selected = if (length(keep)) keep else head(c(mapped, v), 4))
-    r <- as.Date(range(dt$TIMESTAMP))
+    r <- record_day(range(dt$TIMESTAMP))
     updateDateRangeInput(session, "ex_dates", start = r[1], end = r[2], min = r[1], max = r[2])
   })
-  ex_window <- reactive({
-    if (!is.null(rv$zoom)) return(rv$zoom)
+  ex_view <- reactive({
+    dt <- ex_data()
+    req(dt)
+    w <- rv$zoom
+    if (!is.null(w)) return(dt[TIMESTAMP >= w[1] & TIMESTAMP <= w[2]])
     req(input$ex_dates[1], input$ex_dates[2])
-    c(as.POSIXct(format(input$ex_dates[1]), tz = "UTC"), as.POSIXct(format(input$ex_dates[2]), tz = "UTC") + 86399)
+    dt[in_days(TIMESTAMP, input$ex_dates[1], input$ex_dates[2])]
   })
-  ex_view <- reactive({ dt <- ex_data(); req(dt); w <- ex_window(); dt[TIMESTAMP >= w[1] & TIMESTAMP <= w[2]] })
   ex_shown <- reactive({
     d <- ex_view(); p <- intersect(input$ex_params, names(d)); req(length(p) > 0)
     # long records are drawn as hourly or daily means unless the user zooms in or asks for every record
@@ -117,8 +119,9 @@
     if ("log" %in% mk) { l <- ex_log(); if (nrow(l)) { l <- l[t >= w[1] & t <= w[2]]
       if (nrow(l)) g <- g + geom_vline(data = l, aes(xintercept = t), colour = GB$fg4, linetype = "dotted", linewidth = 0.4) } }
     g + labs(title = NULL, caption = "orange = suspect values (kept);  purple = battery low;  dotted line = field-log entry\ngreen tint = usual range for this kind of measurement, shown where values fall outside it; red ticks = values removed by quality rules",
-           subtitle = paste0(paste(ex_key(), collapse = " / "), "   ", format(min(s$data$TIMESTAMP), "%Y-%m-%d"), " to ",
-                             format(max(s$data$TIMESTAMP), "%Y-%m-%d"), "   ", names(res_choices)[res_choices == s$res],
+           subtitle = paste0(paste(ex_key(), collapse = " / "), "   ",
+                             paste(format(record_day(range(ex_view()$TIMESTAMP))), collapse = " to "), "   ",
+                             names(res_choices)[res_choices == s$res],
                              if (!is.null(rv$zoom)) "   (zoomed)" else ""))
   })
   # ex_g() is the Over time picture for the PNG and PDF exports; on screen it is the shared plot below
@@ -145,7 +148,9 @@
     src <- if (nrow(fu)) data.table(from = as.numeric(f0), label = paste0(fu$Logger, " \u00b7 ", fu$File))
     session$onFlushed(function() { ts_view_send(session, "ex_tsv", d$TIMESTAMP, series, zone = "logger time", issues = if (nrow(iss)) iss,
                                                 wb = list(key = "station", value = k, params = p), focus = focus, events = if (nrow(ev)) ev[!is.na(t)][seq_len(min(.N, 300))],
-                                                sources = src, title = paste(p, collapse = ", "), site = k[1], file = paste0("cs_", k[1], "_timeseries")); isolate(rv$ex_focus <- NULL) }, once = TRUE)
+                                                sources = src, title = paste(p, collapse = ", "), site = k[1],
+                                                file = paste0("cs_", k[1], "_timeseries"), stamp_end = TRUE)
+      isolate(rv$ex_focus <- NULL) }, once = TRUE)
   })
   # the other three charts
   ex2_g <- reactive({
@@ -160,6 +165,7 @@
       step <- stats::median(diff(as.numeric(d$TIMESTAMP)))
       validate(need(is.finite(step) && step < 86400, "This table has one record a day or fewer, so there is no time-of-day pattern to show."))
       long <- melt(d[, c("TIMESTAMP", p), with = FALSE], id.vars = "TIMESTAMP", variable.name = "parameter", na.rm = TRUE)
+      # by day and hour: both are the stamp's own, so a record stamped 00:00 is drawn at the start of its column
       long[, `:=`(day = as.Date(TIMESTAMP), hour = as.integer(format(TIMESTAMP, "%H", tz = "UTC")))]
       a <- long[, .(value = mean(value)), by = .(parameter, day, hour)]
       a[, scaled := { q <- stats::quantile(value, c(0.01, 0.99), names = FALSE); if (q[2] > q[1]) pmin(1, pmax(0, (value - q[1]) / (q[2] - q[1]))) else 0.5 }, by = parameter]
@@ -185,7 +191,9 @@
     }
     if (kind == "band") {
       long <- melt(d[, c("TIMESTAMP", p), with = FALSE], id.vars = "TIMESTAMP", variable.name = "parameter", na.rm = TRUE); validate(need(nrow(long) > 0, "These parameters have no values in this period."))
-      a <- long[, .(lo = min(value), mid = mean(value), hi = max(value)), by = .(parameter, day = as.Date(TIMESTAMP))]; setorder(a, parameter, day)
+      a <- long[, .(lo = min(value), mid = mean(value), hi = max(value)),
+                by = .(parameter, day = record_day(TIMESTAMP))]
+      setorder(a, parameter, day)
       a[, panel := factor(lab(as.character(parameter)), levels = unique(lab(p)))]; a[, seg := seg_id(as.numeric(day) * 86400, 86400), by = parameter]; a[, n := .N, by = .(parameter, seg)]
       return(ggplot(a, aes(day, mid, group = interaction(parameter, seg), colour = parameter, fill = parameter)) + geom_ribbon(data = a[n > 1], aes(ymin = lo, ymax = hi), colour = NA, alpha = 0.3) +
         geom_line(data = a[n > 1], linewidth = 0.45) + geom_linerange(data = a[n == 1], aes(ymin = lo, ymax = hi), alpha = 0.6) + geom_point(data = a[n == 1], size = 0.5) +
@@ -196,7 +204,8 @@
     if (kind == "calendar") {
       long <- melt(d[, c("TIMESTAMP", p), with = FALSE], id.vars = "TIMESTAMP", variable.name = "parameter", na.rm = TRUE); validate(need(nrow(long) > 0, "These parameters have no values in this period."))
       tot <- grepl(TOTAL_RX, p, ignore.case = TRUE); names(tot) <- p
-      a <- long[, .(value = if (tot[[as.character(parameter[1])]]) sum(value) else mean(value)), by = .(parameter, day = as.Date(TIMESTAMP))]
+      a <- long[, .(value = if (tot[[as.character(parameter[1])]]) sum(value) else mean(value)),
+                by = .(parameter, day = record_day(TIMESTAMP))]
       a[, `:=`(Year = year(day), doy = as.Date("2000-01-01") + yday(day) - 1, panel = factor(lab(as.character(parameter)), levels = unique(lab(p))))]
       a[, scaled := { q <- stats::quantile(value, c(0.01, 0.99), names = FALSE); if (q[2] > q[1]) pmin(1, pmax(0, (value - q[1]) / (q[2] - q[1]))) else 0.5 }, by = parameter]
       a[, fillc := ramp_fill(parameter, scaled)]
@@ -232,7 +241,7 @@
       long[, panel := factor(lab(as.character(parameter)), levels = unique(lab(p)))]
       if (kind == "years") {                      # one line per year on a shared axis that starts in the month chosen
         m0 <- as.integer(input$ex_ystart %||% "1"); an <- identical(input$ex_ymode, "anom")
-        a <- long[, .(value = mean(value)), by = .(panel, day = as.Date(TIMESTAMP))]
+        a <- long[, .(value = mean(value)), by = .(panel, day = record_day(TIMESTAMP))]
         a[, yr := year(day) + (m0 > 1 & month(day) >= m0)]; a[, start := as.Date(sprintf("%d-%02d-01", yr - (m0 > 1), m0))]
         a[, `:=`(off = as.integer(day - start), Year = factor(if (m0 > 1) paste0(yr - 1, "-", substr(yr, 3, 4)) else as.character(yr)))]
         a <- a[off <= 365]
@@ -249,7 +258,7 @@
                subtitle = paste0(ttl, if (an) "   daily means minus the average of every year on that day" else "   daily means, one line per year")))
       }
       if (kind == "box") {
-        long[, Month := factor(month.abb[month(TIMESTAMP)], levels = month.abb)]
+        long[, Month := factor(month.abb[month(record_day(TIMESTAMP))], levels = month.abb)]
         return(ggplot(long, aes(Month, value, colour = parameter)) + geom_boxplot(fill = GB$bg1, outlier.size = 0.3, outlier.alpha = 0.3, outlier.colour = GB$fg4, linewidth = 0.35) +
           scale_colour_manual(values = pcol, guide = "none") +
           facet_wrap(~panel, ncol = 2, scales = "free_y") + labs(x = NULL, y = NULL, subtitle = paste0(ttl, "   every record in the period, by calendar month"),
@@ -258,9 +267,9 @@
       if (kind == "diurnal") {
         step <- stats::median(diff(as.numeric(d$TIMESTAMP)))
         validate(need(is.finite(step) && step < 86400, "This table has one record a day or fewer, so there is no time-of-day pattern to show."))
+        season <- c("Winter", "Spring", "Summer", "Autumn")
         long[, `:=`(hour = as.integer(format(TIMESTAMP, "%H", tz = "UTC")),
-                    Season = factor(c("Winter", "Winter", "Spring", "Spring", "Spring", "Summer", "Summer", "Summer", "Autumn", "Autumn", "Autumn", "Winter")[month(TIMESTAMP)],
-                                    levels = c("Winter", "Spring", "Summer", "Autumn")))]
+                    Season = factor(season[month(record_day(TIMESTAMP)) %% 12 %/% 3 + 1], levels = season))]
         a <- long[, .(value = mean(value)), by = .(panel, Season, hour)]
         return(ggplot(a, aes(hour, value, colour = Season)) + geom_line(linewidth = 0.6) + geom_point(size = 0.8) +
           facet_wrap(~panel, ncol = 2, scales = "free_y") + scale_x_continuous(breaks = c(0, 6, 12, 18, 23)) +

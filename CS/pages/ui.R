@@ -92,7 +92,7 @@ std_pages <- function(sources = TRUE) list(
             downloadButton("cp_dl", "Export table (CSV)")),
           ovid_focus(uiOutput("cp_plot_ui"), class = "cs-plotcard"), tableOutput("cp_stats")),
         tabPanel("Summaries",
-          p(class = "dim", "Daily, monthly and water-year values for the station chosen on the first tab. A value is given only when at least 80 % of the expected records (or days) are present, so a half-recorded day does not pass as a daily mean. Totals are summed; everything else is averaged. Break down by gives numbers from every record in the period instead: the whole period at a glance, or one statistic by year, calendar month or water year."),
+          p(class = "dim", "Daily, monthly and water-year values for the station chosen on the first tab. A value is given only when at least 80 % of the expected records (or days) are present, so a half-recorded day does not pass as a daily mean. A record stamped 00:00 holds the last interval of the day before, and counts for that day. Totals are summed; everything else is averaged. Break down by gives numbers from every record in the period instead: the whole period at a glance, or one statistic by year, calendar month or water year."),
           div(class = "btnrow", radioButtons("su_kind", NULL, inline = TRUE, c("Daily" = "daily", "Monthly" = "monthly", "Water year" = "water_year")),
               selectInput("su_cols", NULL, c("Chosen parameters and derived values" = "sel", "Every column" = "all"), width = "300px"),
               selectInput("su_by", "Break down by", c("Nothing (the summary table)" = "", "Whole period" = "all", "Year" = "year", "Calendar month" = "month", "Water year" = "wy"), width = "220px"),

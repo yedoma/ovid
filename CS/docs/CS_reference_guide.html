@@ -280,6 +280,7 @@ code{background:var(--code);color:#d6d8d6;padding:0 4px;border-radius:3px;font-s
 <tr><td>2022</td><td>rain</td><td>157.4</td><td>273</td><td>total</td><td>FALSE</td></tr>
 <tr><td>2023</td><td>rain</td><td>221.6</td><td>365</td><td>total</td><td>TRUE</td></tr></table>
 <p class="where">Water year 2022 runs 1 Oct 2021 to 30 Sep 2022; the data start on 1 Jan 2022, so it has 273 days and is incomplete (needs 0.8 × 365 = 292).</p>
+<p class="where">These daily, monthly and water-year values were made before 25 December 2026, when a record stamped 00:00 still counted for the day that starts then (section 11). A run today can differ from them by one record.</p>
 <p><b>audit/file_audit.csv</b> (the 2022-08 download): status ok, read 8,928, in output 4,464, dropped 4,464 (all <code>duplicate_record</code>: the July half was already in the July file), reconciles TRUE.</p>
 <p><b>audit/metadata.csv</b>: logger 20001, CR1000, program met.CR1, interval 10 min, 105,120 records from 2022-01-01 to 2023-12-31 23:50, 100% complete, 0 gaps, 24 files.</p>
 <h3>What the plots look like</h3>
@@ -599,7 +600,8 @@ between stations:  d = daily value − median(other stations that day)   (3 or m
 <tr><td><code>snow_depth_calc</code></td><td>distance column and <code>snow_sensor_height_m</code></td><td>height − distance</td></tr>
 </table>
 <div class="ex"><b>Example.</b> sw_in = 600, sw_out = 480, lw_in = 250, lw_out = 310 → albedo_calc = 0.800, net_rad_calc = 600 − 480 + 250 − 310 = 60 W/m².</div>
-<p>A day is the calendar date of the logger time stamp. Totals (names matching <code>^(rain|precip)</code>, <code>_Tot$</code>, <code>_mm_Tot</code>) are summed; everything else is averaged.</p>
+<p>A day ends with the record stamped 00:00. A logger stamps a record at the end of its interval (CRBasic, <code>DataInterval</code>), so that record holds the last interval of the day that just ended. A half-hourly day runs from 00:30 to 00:00, and a logger's own daily table, stamped 00:00 the next morning, is listed under the day it describes. Months, water years and a period chosen on Plot and explore or Export end the same way. Before 25 December 2026 such a record counted for the day that starts at 00:00.</p>
+<p>Totals (names matching <code>^(rain|precip)</code>, <code>_Tot$</code>, <code>_mm_Tot</code>) are summed; everything else is averaged.</p>
 <div class="f">daily   : value given if records ≥ min_complete × records per day     (0.8 × 86400 / interval)
 monthly : from daily values, if days ≥ 0.8 × days in the month
 water yr: from daily values, Oct–Sep (water_year_start_month = 10), named by the year it ends

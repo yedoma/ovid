@@ -58,7 +58,7 @@
                labs(x = NULL, y = "Precipitation per day (mm)", subtitle = ttl, caption = cap)) }
     if (kind == "interval") {
       validate(need(as.numeric(diff(w)) <= 370, "Every record is drawn for periods of a year or less. Narrow the period."))
-      v <- pr_iv()[TIMESTAMP >= as.POSIXct(format(w[1]), tz = "UTC") & TIMESTAMP < as.POSIXct(format(w[2] + 1), tz = "UTC")]
+      v <- pr_iv()[in_days(TIMESTAMP, w[1], w[2])]
       m <- long(v, "TIMESTAMP")[!is.na(value) & value != 0]; validate(need(nrow(m) > 0, "No precipitation in this period."))
       return(shade(ggplot(m, aes(TIMESTAMP, value, colour = Series)), TRUE) + geom_linerange(aes(ymin = 0, ymax = value), linewidth = 0.4) +
                facet_wrap(~Series, ncol = 1) + sc + guides(colour = "none") + labs(x = NULL, y = paste0("Precipitation per ", i$interval_min, " min (mm)"), subtitle = ttl, caption = cap)) }
@@ -80,10 +80,17 @@
                scale_x_date(date_labels = "%b", date_breaks = "1 month") + labs(x = NULL, y = "Precipitation since 1 January (mm)", subtitle = paste0(ttl, "   ", pr_names[s[1]]),
                  caption = "A flat stretch is either a dry spell or missing data.")) }
     if (kind == "bucket") {
-      v <- pr_iv()[TIMESTAMP >= as.POSIXct(format(w[1]), tz = "UTC") & TIMESTAMP < as.POSIXct(format(w[2] + 1), tz = "UTC")]
-      if (nrow(v) > 30000) v <- v[, .(TIMESTAMP = TIMESTAMP[1], bucket = suppressWarnings(stats::median(bucket, na.rm = TRUE)), bucket_filled = suppressWarnings(max(bucket_filled, na.rm = TRUE))), by = .(day = as.Date(TIMESTAMP))]
+      v <- pr_iv()[in_days(TIMESTAMP, w[1], w[2])]
+      if (nrow(v) > 30000) v <- v[, .(TIMESTAMP = TIMESTAMP[1],
+                                      bucket = suppressWarnings(stats::median(bucket, na.rm = TRUE)),
+                                      bucket_filled = suppressWarnings(max(bucket_filled, na.rm = TRUE))),
+                                  by = .(day = record_day(TIMESTAMP))]
       v[!is.finite(bucket_filled), bucket_filled := NA]; v[!is.na(bucket) & (bucket < -5 | bucket > 1500), bucket := NA]
-      sv <- pr_read("servicing"); if (nrow(sv)) { sv[, t := as.POSIXct(Time, tz = "UTC")]; sv <- sv[as.Date(t) >= w[1] & as.Date(t) <= w[2]] }
+      sv <- pr_read("servicing")
+      if (nrow(sv)) {
+        sv[, t := as.POSIXct(Time, tz = "UTC")]
+        sv <- sv[in_days(t, w[1], w[2])]
+      }
       g <- ggplot(v, aes(TIMESTAMP)) + geom_line(aes(y = bucket, colour = "Bucket as logged"), linewidth = 0.4, na.rm = TRUE) +
         geom_line(aes(y = bucket_filled, colour = "Bucket used (never falls within a cycle)"), linewidth = 0.4, na.rm = TRUE) +
         scale_colour_manual(values = c(`Bucket as logged` = pr_cols[["Running total (raw)"]], `Bucket used (never falls within a cycle)` = pr_cols[["Final"]]), name = NULL) +

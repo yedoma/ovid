@@ -5,6 +5,26 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (the day a record stamped 00:00 counts for, 2026-12-25)**
+
+- A logger stamps a record at the end of its interval, so a record stamped 00:00 holds the last interval of the day that just
+  ended. It now counts for that day, month and water year. It used to count for the day that starts at 00:00, so rain just
+  before midnight was listed a day late, and so was every row of a logger's own daily table.
+- The rule is the same wherever CS works out a day: the daily, monthly and water-year tables, weighing gauges, combined records
+  by day, a station's joined record, Plot and explore, Summaries, Home, the Simple view, the station report and Export.
+- A period chosen on Plot and explore, Precipitation or Export runs from just after 00:00 on its first day to the record
+  stamped 00:00 after its last day. A combined record's source that starts or ends on a date, and gauge servicing entered as
+  a date, mean whole days in the same way.
+- The dates written with a chart, on Home, on Compare stations and in the Simple view name the last day, not the morning
+  after it. A gauge's bucket-only window that ends at 00:00 ends with the day before.
+- A flag made from daily values (`differs_from_other_stations`) covers the records of those days, so its start and end moved.
+  A decision made earlier on such a flag has to be made again.
+- Hourly means are as before: a record stamped 11:00 counts for the hour that starts then. Dates in corrections, removals and
+  deployments still go by the time stamp.
+- **Output changes:** Yes, in `output/derived`, `output/precip` and combined records by day. A daily value can change by one
+  record, the values of a logger's own daily table move to the day before, and monthly and yearly values can change with
+  them. The station records in `output/stations` are the same. Every station is rebuilt once on the next run.
+
 **Fixed (error codes and corrections over a period, 2026-12-24)**
 
 - The logger's error codes (7999, -7999, 6999, -6999) and infinite values are removed before the corrections over a period. An

@@ -71,7 +71,9 @@ load_station_all <- function(station, project_dir = CFG$project_dir, columns = N
   for (v in setdiff(allc, META_COLS)) { cl <- vapply(parts, function(d) if (v %in% names(d)) class(d[[v]])[1] else NA_character_, "")
     if (any(cl %in% c("numeric", "integer"), na.rm = TRUE) && any(cl == "character", na.rm = TRUE))
       for (i in which(cl == "character")) set(parts[[i]], j = v, value = suppressWarnings(as.numeric(parts[[i]][[v]]))) }
-  L <- rbindlist(parts, use.names = TRUE, fill = TRUE); day <- as.integer(as.Date(L$TIMESTAMP)); ord <- sm[order(step)]
+  L <- rbindlist(parts, use.names = TRUE, fill = TRUE)
+  day <- as.integer(record_day(L$TIMESTAMP))
+  ord <- sm[order(step)]
   for (v in setdiff(names(L), META_COLS)) { has <- !is.na(L[[v]]); st <- unique(L$stream[has]); if (length(st) < 2) next
     taken <- integer()
     for (x in ord[ord %in% st]) { idx <- which(has & L$stream == x)
