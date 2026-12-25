@@ -13,6 +13,12 @@ has would come out differently, and why. Entries before October 2026 are taken f
 - **Output changes:** Only for stations with a code inside or next to a corrected period: those values are now blank and listed
   as removed, with the value the logger wrote. Every station is rebuilt once on the next run.
 
+**Fixed (list of removed values, 2026-12-24)**
+
+- When a station has no removed values any more, its `qc/<station>__<stream>_removed.csv` from an earlier run is deleted. It used
+  to stay, so the Workbench and exports could show removals that the results no longer have.
+- **Output changes:** None to station records.
+
 **Fixed (Simple station view and Undo, 2026-12-17)**
 
 - The chart hides when the chosen measurement has no readings in the selected period. The message lists available measurements.

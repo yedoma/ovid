@@ -141,6 +141,7 @@ check("each code is listed as removed, with the value the logger wrote", identic
 check("the codes count among the station's removed values", r3c$stations[station == "99301", values_removed] == 3)
 r3c <- run(raw3c, p3c, remove_error_codes = FALSE)
 check("with that correction switched off a code is kept, and corrected like any other value", load_station("99301", "Table1", p3c)[[odd3c]][8] == 8000)
+check("with nothing removed, the list of removed values an earlier run wrote is gone", !file.exists(file.path(p3c, "output", "qc", "99301__Table1_removed.csv")))
 
 group("4. Rules for single files and clock corrections")
 fwrite(data.table(file = c("B_new.dat", "C.dat"), table = "Table1", action = c("assign", "ignore"), station = c("OtherSite", ""), stream = "", reason = "test", author = "t"), file.path(proj, "config", "file_rules.csv"))

@@ -379,7 +379,8 @@ run_pipeline_steps <- function(cfg = CFG) {
       # QC state kept beside the data: every value a quality rule removed, with the value it had
       qa <- rbindlist(Filter(function(a) a$stage[1] == "qc", AUDIT$log))
       if (nrow(qa)) { fwrite(qa[, .(timestamp, parameter = column, state = "removed", rule, old_value, reason)], file.path(out, "qc", paste0(safe_name(kk), "_removed.csv")))
-        qc_rm[[kk]] <- qa[, .(removed = .N), by = .(parameter = column)][, `:=`(station = dt$station[1], stream = dt$stream[1])] }
+        qc_rm[[kk]] <- qa[, .(removed = .N), by = .(parameter = column)][, `:=`(station = dt$station[1], stream = dt$stream[1])] } else
+        unlink(file.path(out, "qc", paste0(safe_name(kk), "_removed.csv")))   # an earlier run's list would show removals these results do not have
       lin[[kk]] <- dt[, .(first = min(TIMESTAMP), last = max(TIMESTAMP), records = .N), by = .(station, stream, logger_id)]
       if (before - after != n_aud) stop("values do not reconcile: ", before - after, " removed but ", n_aud, " audited")
       dt[, c(".mtime", "table") := NULL]
