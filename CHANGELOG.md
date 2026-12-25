@@ -4,6 +4,16 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 ## Unreleased: v1.1.0 candidate (core 1.16.0, CS 1.12.0, WLR 0.13.0, GT 1.9.0, GS 0.6.0, RS 0.7.0; not tagged)
 
+**Fixed (WLR barologger groups, 2026-12-25)**
+
+- WLR put a site added to a season into that season's first barologger group, even one from another study area at another
+  elevation. It now finds the group that fits, or makes one, and warns where the air pressure used at a site steps from
+  one season to the next.
+- WLR no longer drops the depths of years in which a barologger recorded every 6 hours, when it was later set to record
+  more often.
+- **Output changes:** Yes. WLR readings of such years get the depths they lacked. Other depths can change by a constant
+  where the run chose the barologger itself; groups that are already set are left as they are. See `WLR/CHANGELOG.md`.
+
 **Fixed (CS error codes, 2026-12-24)**
 
 - CS removes a logger's error codes (7999, -7999, 6999, -6999) before the corrections over a period. An offset or scale could

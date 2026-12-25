@@ -96,7 +96,7 @@ std_pages <- function(sources = TRUE) list(
           DTOutput("sm_tbl")))),
 
     ovid_tool("Barometric", value = "Baro", icon = "gauge",
-      page_head("Barometric", "Sites are grouped by the barologger that serves them. For each year, pick a primary barologger for every group and a secondary that fills the primary's gaps. The suggestion is the barologger with the best coverage of the group's deployments, then the nearest, then the one that agrees best with the others."),
+      page_head("Barometric", "Sites are grouped by the barologger that serves them. For each year, pick a primary barologger for every group and a secondary that fills the primary's gaps. The suggestion is the barologger with the best coverage of the group's deployments, then the nearest, then the one that agrees best with the others. Sites without coordinates go with the barologgers from the same raw folder, so give each study area a raw folder of its own."),
       uiOutput("bo_empty"),
       div(class = "panel-x", fluidRow(column(3, selectInput("bo_year", "Processing year", choices = NULL, width = "100%"),
                                                 p(class = "dim", style = "font-size:12px", "A processing year, and its baro groups, runs from one 15 September download sweep to the next, whatever the water year in Settings.")),
@@ -114,7 +114,7 @@ std_pages <- function(sources = TRUE) list(
           h4("Other barometric records (fill-ins)"), p(class = "dim", "Optional: station pressure from another instrument (a Campbell climate station's export, say), used after the barologgers where neither chosen one has a reading (with fill-ins on). Any CSV: ",
             code("pressure_column"), " and ", code("units"), " (kPa, hPa, mbar, Pa, mmHg, inHg); ", code("time_column"), " blank: found by name; ", code("utc_offset_h"), " the zone of its times (blank: the time zone in Settings). With ",
             code("station_elevation_m"), " and ", code("reference_elevation_m"), " the pressure is brought to the barologgers' elevation (hypsometric equation); like every fill-in it is then shifted onto the primary's level."), editUI("xbaro")),
-        tabPanel("Which site is in which group", p(class = "dim", "One row per site and year. Move a site by changing its group; add groups above by typing a new group name in the members table."), editUI("bmem")),
+        tabPanel("Which site is in which group", p(class = "dim", "One row per site and year. Move a site by changing its group. A new group name typed here becomes a group on the next run, with a barologger suggested for it."), editUI("bmem")),
         tabPanel("How the suggestion was made", DTOutput("bo_scores")),
         tabPanel("Offset and drift",
           p(class = "dim", "Check a barologger against another one: a constant offset, a drift with time, or both. Name any barologger station or serial in ", code("barologger"), " and in ", code("reference"),

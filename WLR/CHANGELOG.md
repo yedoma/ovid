@@ -5,6 +5,35 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (the barologger a site is put with, 2026-12-25)**
+
+- A site added to a season that already had its barologger groups went into the first group, wherever that barologger
+  stood. It now joins the group that has the suggested barologger, else the group its neighbours are in, else a new group.
+  The run lists what it did. Groups already set are left as they are.
+- Sites without coordinates are put with the barologgers from the same raw folder. One from another study area is no
+  longer suggested as their primary or secondary; it can still fill in, brought to the primary's level.
+- A group name typed in Which site is in which group had no barologger. The next run now gives it the suggested one.
+
+**Added (a warning where the air pressure steps between seasons, 2026-12-25)**
+
+- Where a site has records on both sides of 15 September and its group's barologgers for the two seasons differ by more
+  than 0.3 kPa (about 3 cm of water), the run lists the step under Problems with its size, the barologgers and the sites.
+- **Output changes:** Only where the run chooses barologgers itself: a season without groups, a site in no group, or a
+  group name without a barologger. Depths there can change by a constant. Groups that are set stay as they are. The next
+  run works every logger out again once.
+
+**Fixed (barologgers that recorded every 6 hours, 2026-12-25)**
+
+- Air pressure is interpolated across gaps up to 3 hours, or 1.5 of the barologger's intervals if that is longer. The
+  interval was its commonest one over all years. A barologger set to every 6 hours, and in a later year to every
+  30 minutes, was then no longer interpolated in its 6-hour years, and most water readings of those years lost their
+  depth. The interval is now the one it had at that time.
+- The coverage shown with a suggested barologger counted those years as empty for the same reason.
+- A fill-in was not brought to the primary's level when both recorded every 6 hours, at different hours. It is now.
+- **Output changes:** Yes, for seasons in which a barologger recorded less often than every 2 hours and more often in
+  other years. Readings without a depth get one. Readings that took another barologger in between now use the group's own,
+  which can change their depth by the difference between the two.
+
 **Fixed (.hobo files left out without a word, 2026-12-24)**
 
 - A U20 or U20L `.hobo` file was set aside when any HOBOware export had the same serial number, even the export of another

@@ -350,7 +350,7 @@ run_pipeline_steps <- function(cfg = CFG) {
     fwrite(r$series, file.path(out, "baro", paste0("station__", safe_name(stn), ".csv")), dateTimeAs = "write.csv")
   }
   seams <- rbindlist(seams, fill = TRUE)
-  if (nrow(seams)) for (i in which(abs(seams$difference_kpa) > 0.3)) problem(paste("baro station", seams$station[i]),
+  if (nrow(seams)) for (i in which(abs(seams$difference_kpa) > BARO_STEP_KPA)) problem(paste("baro station", seams$station[i]),
     sprintf("serials %s and %s differ by %.2f kPa where one replaced the other; check the Barometric page", seams$from_serial[i], seams$to_serial[i], seams$difference_kpa[i]))
   if (!length(baros)) problem("barologgers", "no barologger records were found (expected in a baro/<year> folder); water levels cannot be compensated")
   else say(sprintf("  %d station(s) from %d barologger(s)", length(baros), length(cleaned)), col = "fg4")
@@ -421,22 +421,33 @@ run_pipeline_steps <- function(cfg = CFG) {
   for (y in years) {
     dy <- deps[year == y & has_data == TRUE]
     avail <- names(baros)[vapply(baros, function(b) any(b$TIMESTAMP >= min(dy$start, na.rm = TRUE) & b$TIMESTAMP <= max(dy$end, na.rm = TRUE)), logical(1))]
-    sg <- suggest_baro(y, dy, baros[avail], bmeta, agreement)
+    place_of <- function(s) season_folder(use[serial %in% s], y)               # for sites without coordinates
+    dy[, place := vapply(serial, place_of, "", USE.NAMES = FALSE)]
+    bm <- copy(bmeta)
+    of_station <- function(stn) place_of(bst[station == stn, serial])
+    if (nrow(bm)) bm[, place := vapply(serial, of_station, "", USE.NAMES = FALSE)]
+    sg <- suggest_baro(y, dy, baros[avail], bm, agreement)
     if (nrow(sg$scores)) sugg_all[[as.character(y)]] <- sg$scores[, year := y]
-    if (!nrow(groups[year == as.character(y)]) && nrow(sg$groups)) {
-      groups <- rbind(groups, sg$groups[, lapply(.SD, as.character)], fill = TRUE); members <- rbind(members, sg$members[, lapply(.SD, as.character)], fill = TRUE)
-      changed <- TRUE; say(sprintf("  %d: suggested %d baro group(s); change them on the Barometric page", y, nrow(sg$groups)), col = "yellow")
-    }
     gy <- groups[year == as.character(y)]
-    miss <- dy[!site %in% members[year == as.character(y), site]]
-    if (nrow(miss) && nrow(gy)) {
-      sm <- sg$members[site %in% miss$site]
-      add <- data.table(year = as.character(y), group = ifelse(sm$group %in% gy$group, sm$group, gy$group[1]), site = sm$site, serial = sm$serial)
-      left <- miss[!site %in% add$site]
-      if (nrow(left)) add <- rbind(add, data.table(year = as.character(y), group = gy$group[1], site = left$site, serial = left$serial))
-      members <- rbind(members, add, fill = TRUE); changed <- TRUE
-      problem(paste("baro groups", y), paste0(nrow(add), " site(s) were not in a group and were added: ", paste(unique(add$site), collapse = ", ")))
+    my <- members[year == as.character(y)]
+    put <- baro_place_sites(sg, gy, my)
+    if (nrow(put$groups) || nrow(put$members)) {
+      groups <- rbind(groups, put$groups, fill = TRUE)
+      members <- rbind(members, put$members, fill = TRUE)
+      changed <- TRUE
     }
+    if (nrow(gy)) {
+      for (p in put$said) problem(paste("baro groups", y), p)
+      left <- setdiff(dy$site, c(my$site, put$members$site))
+      if (length(left)) {
+        problem(paste("baro groups", y), sprintf("%s in no group, as no barologger has records in this season: %s",
+                                                 n_sites(left), name_some(left)))
+      }
+    } else if (nrow(put$groups)) {
+      say(sprintf("  %d: suggested %d baro group(s); change them on the Barometric page", y, nrow(put$groups)),
+          col = "yellow")
+    }
+    for (p in put$away) problem(paste("baro groups", y), p)
   }
   if (changed) { write_cfg(groups, cfg$project_dir, "baro_groups"); write_cfg(unique(members, by = c("year", "site", "serial")), cfg$project_dir, "baro_members") }
   group_of <- function(y, site) { st <- site; members[year == as.character(y) & members$site == st, group][1] }
@@ -452,6 +463,11 @@ run_pipeline_steps <- function(cfg = CFG) {
               lapply(names(ext_baros), function(o) list(name = o, role = "fill", series = ext_baros[[o]]))) }
     list(group = g %||% NA_character_, chain = ch, p = p, s = s2, ref = ch[[1]]$series %||% ch[[2]]$series)
   }
+  # a warning where the level of the air pressure used changes as a season starts, over the time each logger has records
+  dw <- deps[has_data == TRUE & serial %in% loggers[kind == "water", serial]]
+  dw[loggers, on = "serial", `:=`(start = pmax(start, i.first, na.rm = TRUE), end = pmin(end, i.last, na.rm = TRUE))]
+  steps <- baro_level_steps(dw, members, function(y, site, dep_year) baro_chain(y, site, dep_year, quiet = TRUE), cfg)
+  for (i in seq_len(nrow(steps))) problem(paste("baro groups", steps$year[i]), baro_step_note(steps[i], cfg))
 
   # ---- 6. each deployment -----------------------------------------------------------------------------------------
   # One water logger at a time, with all its deployments. A logger whose stitched record, deployments, workbook rows,
@@ -468,10 +484,10 @@ run_pipeline_steps <- function(cfg = CFG) {
   bh_all <- function(name) { k <- paste0("all:", name); if (is.null(series_hash[[k]])) { x <- baro_src(name); series_hash[[k]] <- if (is.null(x)) "" else hash_of(x) }; series_hash[[k]] }
   bh_part <- function(name, x, y) { k <- paste0(y, ":", name); if (!is.null(series_hash[[k]])) return(series_hash[[k]])     # over season year y
     series_hash[[k]] <- if (is.null(x) || !nrow(x)) "" else {
-      gap <- max(cfg$baro_max_gap_h * 3600, 1.5 * step_of(x$TIMESTAMP), na.rm = TRUE); tt <- as.numeric(x$TIMESTAMP)
-      t0 <- as.numeric(as.POSIXct(paste0(y - 1L, "-09-15 12:00:00"), tz = "UTC")); t1 <- as.numeric(as.POSIXct(paste0(y, "-09-15 12:00:00"), tz = "UTC"))
-      i <- max(1L, findInterval(t0 - gap, tt)); j <- min(length(tt), findInterval(t1 + gap, tt) + 1L)
-      hash_of(list(gap, if (j >= i) x[i:j] else x[0])) }
+      # with the readings on either side that tell its interval as the season starts and ends (baro_step_at())
+      around <- 2L * BARO_NEAR_STEPS
+      season <- findInterval(as.numeric(c(season_start(y), season_start(y + 1L))), as.numeric(x$TIMESTAMP))
+      hash_of(x[max(1L, season[1] - around):min(nrow(x), season[2] + around)]) }
     series_hash[[k]] }
   # the deployments of a logger, which deployment each record belongs to, and the barologgers each season of it uses
   owner_of <- function(dt, ds) { owner <- rep(NA_integer_, nrow(dt))

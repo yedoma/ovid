@@ -231,7 +231,7 @@ On the Barometric page (*Offset and drift*), any barologger station or serial ca
 
 ### Interpolating to the water logger's times
 
-Barologgers and water loggers rarely record at the same moment, so the barometric value is interpolated in a straight line between the two nearest readings, across gaps up to `baro_max_gap_h = 3` hours (or 1.5 × the logging interval, if longer).
+Barologgers and water loggers rarely record at the same moment, so the barometric value is interpolated in a straight line between the two nearest readings, across gaps up to `baro_max_gap_h = 3` hours (or 1.5 × the logging interval the barologger had at that time, if longer). A barologger set to every 6 hours for two years and to every 30 minutes after that is interpolated in all of them.
 
 <div class="f">
 
@@ -244,6 +244,14 @@ p_baro(t) = p₁ + (p₂ − p₁) × (t − t₁) / (t₂ − t₁)
 **Example.** Baro 97.60 kPa at 10:00 and 97.80 kPa at 11:00. A water reading at 10:30 gets 97.60 + 0.20 × 30/60 = **97.70 kPa**.
 
 </div>
+
+### Groups: which barologger a site is put with
+
+The first run of a season puts each site with its nearest barologger, by the workbook's coordinates. A site without coordinates goes with the barologgers from the same raw folder, so give each study area a raw folder of its own. A barologger from another area can stand at another elevation, and every depth compensated with it is then off by a constant (1 kPa is about 10 cm of water).
+
+A site added to a season later joins, in this order: the group with the suggested name or primary barologger; the group most of the sites around it are in, whatever barologger you chose for them; a new group. A group whose name you type in *Which site is in which group* gets a suggested barologger on the next run. Groups you have set are never changed. The run lists under Problems which sites it placed, and which have no barologger from their own raw folder.
+
+**A step between seasons.** Where a site has records just before and just after 15 September, the run compares the air pressure read by the old season's group with the new season's, at the same hours. A difference over 0.3 kPa (about 3 cm of water) is listed under Problems, because the depths step by that much on that day. Choose barologgers on one level for both seasons, or correct an offset (*Offset and drift*).
 
 ### Primary, secondary and fill-in
 
@@ -575,6 +583,7 @@ changed, and should be reported as such.
 | Casing height change reported above | 2 cm | Settings |
 | Barometric efficiency listed above, and the r² it needs | 0.1, 0.2 | Settings (0.1); code (0.2) |
 | Barologger offset or drift counted as material at | 0.1 kPa | code (baro check) |
+| Two barologgers of a station, or of two seasons, reported when further apart than | 0.3 kPa (about 3 cm of water) | code (baro groups) |
 | Air temperature for the hypsometric reduction when none is logged | 5 °C | code (external barometer) |
 | Deployment (processing) year starts | 15 September | code (the water year is a setting) |
 | Water logger pressure kept between | 50 to 250 kPa | Quality rules (Q-01) |
@@ -750,6 +759,7 @@ The pop-up can also be grouped by what to do.
 | no records inside the deployment dates                            | Wrong year, serial or dates in the workbook, or a missing file    | Check the workbook row and 2 Bring in files                                           |
 | … read below the air pressure, down to −X m                       | A failing or frozen sensor, or the wrong barologger               | Compare with a tape check; if the logger is at fault, remove the period or the season |
 | seam over 0.3 kPa at a baro station                               | Two barologgers at one station disagree                           | Check elevation and placement; consider a manual offset or another primary            |
+| the air pressure used at N sites falls (or rises) by X kPa        | The new season reads a barologger that is on another level        | Choose barologgers on one level on the Barometric page, or correct an offset          |
 | hobo_without_csv                                                  | An unsupported binary without an export                                   | Export it from HOBOware (with the time zone in the header)                            |
 | unknown pressure unit                                             | A unit the app does not know                                      | Re-export in kPa or psi, or set the unit with a Sorting rule                          |
 | no_baro flags                                                     | No barometric reading within 3 h                                  | Add a secondary barologger to the group, or allow fill-ins                            |
