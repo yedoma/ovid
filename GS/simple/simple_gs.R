@@ -364,7 +364,14 @@ sp_gs_sid <- function(key) sub("^.* · ", "", key)
 #   field   display_name, acquired_date, transect_id or quality of a survey (group: sp_gs_key) in surveys.csv
 sp_gs_apply <- function(pd, ops, who) {
   before <- list(); keep <- function(f) { fp <- file.path(pd, "config", f); if (is.null(before[[f]])) before[[f]] <<- if (file.exists(fp)) copy(read_cfg(fp)) else NA }
-  wr <- function(what, d, why) { f <- CONFIG_FILES[[what]]$file; fp <- cfg_path(pd, what); keep(f); dir.create(dirname(fp), showWarnings = FALSE, recursive = TRUE); backup_cfg(fp, d, who, why); fwrite_safe(d, fp) }
+  wr <- function(what, d, why) project_guarded(pd, function() {
+    f <- CONFIG_FILES[[what]]$file
+    fp <- cfg_path(pd, what)
+    keep(f)
+    dir.create(dirname(fp), showWarnings = FALSE, recursive = TRUE)
+    backup_cfg(fp, d, who, why)
+    fwrite_safe(d, fp)
+  })
   site_row <- function(st, k) { i <- which(st$site == k); if (length(i)) return(list(st = st, i = i[1])); st <- rbind(st, sp_gs_blank(st, site = k)); list(st = st, i = nrow(st)) }
   ensure_site <- function(k) { if (!nzchar(k)) return(); st <- sp_gs_cfg(pd, "sites", SITE_COLS); if (!k %in% st$site) wr("sites", rbind(st, sp_gs_blank(st, site = k, notes = "made in the Simple view")), "site (Simple view)") }
   sv_row <- function(sv, sid) { i <- which(sv$survey_id == sid); if (length(i)) return(list(sv = sv, i = i[1])); sv <- rbind(sv, sp_gs_blank(sv, survey_id = sid)); list(sv = sv, i = nrow(sv)) }
@@ -382,7 +389,16 @@ sp_gs_apply <- function(pd, ops, who) {
       x <- sv_row(sp_gs_cfg(pd, "surveys", SURVEY_COLS), sp_gs_sid(q$group)); set(x$sv, x$i, q$item, q$to); wr("surveys", x$sv, paste(q$item, "(Simple view)")) } }
   n <- nrow(ops)
   list(ok = TRUE, message = sprintf("Saved %d change%s. They show at once; Scan again to see them in the previews.", n, if (n > 1) "s" else ""),
-       undo = function() for (f in names(before)) { fp <- file.path(pd, "config", f); b <- before[[f]]
-         if (identical(b, NA)) { if (file.exists(fp)) { e <- read_cfg(fp)[0]; backup_cfg(fp, e, who, "undo (Simple view)"); fwrite_safe(e, fp) } }
-         else { backup_cfg(fp, b, who, "undo (Simple view)"); fwrite_safe(b, fp) } })
+       undo = function() project_guarded(pd, function() {
+         for (f in names(before)) {
+           fp <- file.path(pd, "config", f)
+           b <- before[[f]]
+           if (identical(b, NA)) {
+             if (!file.exists(fp)) next
+             b <- read_cfg(fp)[0]
+           }
+           backup_cfg(fp, b, who, "undo (Simple view)")
+           fwrite_safe(b, fp)
+         }
+       }))
 }

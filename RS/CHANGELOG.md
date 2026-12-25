@@ -5,6 +5,18 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (Simple flight list and Undo, 2026-12-17)**
+
+- Browse past flight 200 with Previous and Next. The list shows the current range and supports keyboard selection by flight name.
+- Flight details show the saved name, project, notes and archive choice after Save and Undo, including fields deliberately cleared.
+- Undo checks the open catalogue, pending edits and all affected tables. A conflict leaves every table alone. Successful Undo refreshes the catalogue.
+- **Output changes:** None. Catalogue processing and exports are unchanged.
+
+**Fixed (Simple edits, 2026-12-16)**
+
+- Simple checks project destinations before saving and undoing edits.
+- **Output changes:** None for ordinary projects. A link into raw data stops the write.
+
 **Fixed (2026-11-12, found by the first GitHub run on Linux).** The share preview also finds paths under `/tmp`, `/opt`, `/srv`,
 `/data`, `/root`, `/run`, `/usr`, `/net` and `/scratch`; before, a Linux path in `/tmp` was not reported. **Output changes:**
 none (the preview only reports).

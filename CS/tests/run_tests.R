@@ -503,15 +503,53 @@ local({                                          # Logger programs browsing writ
         length(pg) == 1 && length(got) == 1 && identical(tr(br), t0))
   cr <- file.path(root, "cx_raw"); dir.create(cr); writeLines("serial,file", file.path(cr, "cr10x.csv")); c0 <- tr(cr)
   cp <- file.path(root, "cx_proj"); dir.create(cp); file.symlink(cr, file.path(cp, "config")); saved <- FALSE
-  e <- tryCatch(cr10x_automatch_checked(list(project_dir = cp, raw_dirs = cr), cr, TRUE, before = function() { saved <<- TRUE; writeLines("edited", file.path(cp, "config", "cr10x.csv")) }),
+  e <- tryCatch(cr10x_automatch_checked(list(project_dir = cp, raw_dirs = cr), cr, TRUE, before = function(lk) {
+    saved <<- TRUE
+    writeLines("edited", file.path(cp, "config", "cr10x.csv"))
+    TRUE
+  }),
                 error = function(e) e)
   pgx <- paste(readLines(file.path(.app, "pages", "cr10x.R"), warn = FALSE), collapse = "\n")
   check("CR10X Match with a pending edit and config/ linked into a raw folder: refused before the edit is saved; the raw cr10x.csv keeps its bytes",
-        inherits(e, "ovid_project_check") && !saved && identical(tr(cr), c0) && grepl("before = function() m_cx$save(quiet = TRUE)", pgx, fixed = TRUE) &&
+        inherits(e, "ovid_project_check") && !saved && identical(tr(cr), c0) &&
+          grepl("before = function(lk) cr10x_save_pending(m_cx, lk)", pgx, fixed = TRUE) &&
           !grepl("\n\\s*m_cx\\$save\\(quiet = TRUE\\); save_settings", pgx))
   r8 <- file.path(root, "raw8"); p8 <- file.path(root, "p8"); ed <- read_cfg(file.path(p8, "config", "cr10x.csv")); ed[, note := "edited"]
-  m <- cr10x_automatch_checked(list(project_dir = p8, raw_dirs = r8), file.path(p8, "config", "fsl"), FALSE, before = function() fwrite(ed, file.path(p8, "config", "cr10x.csv")))
-  check("... and in a normal project the edit is saved and the files are matched", any(m$matches$status == "matched") && "edited" %in% read_cfg(file.path(p8, "config", "cr10x.csv"))$note)
+  cfg8 <- list(project_dir = paste0(p8, "/"), raw_dirs = r8)
+  fd8 <- file.path(p8, "config", "fsl")
+  table8 <- file.path(p8, "config", "cr10x.csv")
+  m <- cr10x_automatch_checked(cfg8, fd8, FALSE, before = function(lk) {
+    fwrite(ed, table8)
+    TRUE
+  })
+  check("... and in a normal project the edit is saved and the files are matched",
+        any(m$matches$status == "matched") && "edited" %in% read_cfg(table8)$note)
+  stale_lock <- project_lock(cfg8)
+  project_unlock(stale_lock)
+  project_mutate(cfg8, function() {
+    refused <- tryCatch(project_guarded(p8, function() TRUE, held_lock = stale_lock), error = identity)
+    check("A stale lock cannot authorize a save", inherits(refused, "error"))
+  })
+  suppressMessages(library(shiny))
+  source(file.path(CORE_DIR, "editor.R"), local = TRUE)
+  testServer(ovid_edit_server, args = list(path = reactive(table8), reload = reactive(0)), {
+    session$flushReact()
+    editor <- session$returned
+    match_table <- function() {
+      cr10x_automatch_checked(cfg8, fd8, FALSE, before = function(lk) cr10x_save_pending(editor, lk))
+    }
+    change(transform(data(), note = "pending edit"))
+    result <- match_table()
+    check("Match saves a real editor change under the same lock",
+          !dirty() && any(result$matches$status == "matched") && "pending edit" %in% read_cfg(table8)$note)
+    change(transform(data(), note = "conflicting edit"))
+    fwrite(transform(data(), note = "newer value from another window"), table8)
+    refused <- tryCatch(match_table(), error = identity)
+    check("Match stops on a conflicting edit and leaves both versions available",
+          inherits(refused, "error") && grepl("not saved", conditionMessage(refused)) && dirty() &&
+            "newer value from another window" %in% read_cfg(table8)$note && !dir.exists(file.path(p8, PROJECT_LOCK)))
+    fwrite(ed, table8)
+  })
 })
 local({                                          # counts, sizes and indexes are checked before any field is made
   pr <- c("Const BIG = 1000000000", "Public A, B, C(2, 3, 4), H(1000000, 1000000), P(200, 200), F(2.5), Z(0/0)",
@@ -829,6 +867,26 @@ local({
         setequal(app$SETUP_TABLES[wb_only == TRUE]$id, c("qc", "timecorr", "bounds", "period")))
   st <- vapply(Filter(function(x) inherits(x, "ovid_stage"), app$cs_flow_pages()), `[[`, "", "title")
   check("the Standard view is grouped Set up, Assess, Decide, Report", identical(st, c("Set up", "Assess", "Decide", "Report")))
+  check("a station report without valid dates downloads as HTML even when the run log is empty", {
+    out <- app$simple_report_write(app$sp_cs_empty_report(NULL), tempfile("empty_station"), "html", app$GB)
+    any(grepl("No dated station records", readLines(out[1], warn = FALSE), fixed = TRUE))
+  })
+  daily <- data.table(Date = as.Date("2021-01-01") + c(0, 40, NA), air_temp = c(8, NA, 9), rain = c(0, 2, 4))
+  empty <- app$sp_cs_plot(daily, "Air temperature", "30")
+  check("the chart clears when the selected period has no readings and names available measurements",
+        is.null(empty$d) && grepl("Rain and snow", empty$note) && is.null(app$sp_cs_plot(NULL, "Sunlight", "all")$d))
+  check("All recovers earlier measurements, skips undated rows and keeps zero rainfall",
+        nrow(app$sp_cs_plot(daily, "Air temperature", "all")$d) == 2L &&
+        identical(app$sp_cs_plot(daily[1], "Rain and snow", "30")$d$rain, 0))
+  summary_rows <- data.table(station = c("A", "A", "B"), stream = c("one", "two", "one"), records = c(5, 1, 3),
+                             first = c("2021-05-03", "", "unknown"), last = c("2021-05-04 12:15", "", "2030-01-01"))
+  check("Export uses complete station intervals and reports an unavailable period when none are valid",
+        identical(app$cs_station_dates(summary_rows)$period, as.Date(c("2021-05-03", "2021-05-04"))) &&
+        is.null(app$cs_station_dates(summary_rows[3])$period))
+  status <- app$sp_cs_facts(list(stations = summary_rows), root)
+  check("an undated stream cannot hide a dated stream or count an undated station as reporting",
+        status$f[station == "A", span] == 2L && status$f[station == "B", level] == "off" &&
+        format(status$newest, "%H:%M", tz = "UTC") == "12:15" && is.na(app$sp_cs_facts(list(stations = summary_rows[3]), root)$newest))
   ps <- file.path(root, "p16s"); dir.create(ps); invisible(file.copy(list.files(p16, full.names = TRUE), ps, recursive = TRUE))
   cfg <- file.path(ps, "config"); md5 <- function() { f <- list.files(cfg, full.names = TRUE, recursive = FALSE); f <- f[!dir.exists(f)]; stats::setNames(tools::md5sum(f), basename(f)) }
   o <- suppressWarnings(app$load_outputs(ps)); g0 <- o$registry[logger_id == "99016"]$station[1]
@@ -852,11 +910,24 @@ local({
         any(s$logger_id == "99016" & s$station == "Bog tower" & nzchar(s$end)) && any(s$logger_id == "99016" & s$station == "Fen" & s$start == "2021-06-02 12:00") &&
         si[station == "Bog tower", as.numeric(latitude)] == 60.1)
   check("each save keeps the version before, with who changed it", any(grepl("Simple view", readLines(file.path(cfg, "history", "change_log.csv"), warn = FALSE), fixed = TRUE)))
-  invisible(run(raw16, ps)); o2 <- suppressWarnings(app$load_outputs(ps))
-  check("the next run reads them: the logger's record is split between the two stations", all(c("Bog tower", "Fen") %in% o2$stations$station))
+  fp <- file.path(cfg, "station_info.csv")
+  original <- readBin(fp, "raw", n = file.size(fp))
+  fwrite(copy(si)[station == "Bog tower", latitude := "61.2"], fp)
+  newer <- md5()
+  conflict <- tryCatch({ r$undo(); "" }, error = conditionMessage)
+  check("Undo names the newer station edit and leaves every affected table unchanged",
+        grepl("station_info.csv", conflict, fixed = TRUE) && identical(newer, md5()))
+  writeBin(original, fp)
   rd <- function(f) fread(file.path(cfg, f), colClasses = "character", na.strings = NULL)
   r$undo()
   check("Undo puts the tables back as they were", isTRUE(all.equal(rd("stations.csv"), s0, check.attributes = FALSE)) && isTRUE(all.equal(rd("station_info.csv"), si0, check.attributes = FALSE)))
+  r <- app$sp_cs_apply(ps, ops, "tt", view)
+  invisible(run(raw16, ps)); o2 <- suppressWarnings(app$load_outputs(ps))
+  check("the next run reads them: the logger's record is split between the two stations", all(c("Bog tower", "Fen") %in% o2$stations$station))
+  rebuilt <- md5()
+  conflict <- tryCatch({ r$undo(); "" }, error = conditionMessage)
+  check("Undo protects setup tables rewritten by a subsequent run",
+        grepl("Changes since your save", conflict, fixed = TRUE) && identical(rebuilt, md5()))
 })
 
 group("6. Each cached step depends only on the code it runs")
@@ -928,7 +999,14 @@ local({                                          # a run killed part way (real p
   kraw <- file.path(root, "kill_raw"); dir.create(kraw)
   toa5(file.path(kraw, "K1.dat"), "99601", vapply(1:12, function(i) row(hr(i), i, sprintf("%.1f", i / 2), 50 + i), ""))
   ch <- file.path(root, "kill_child.R")
-  writeLines(c("a <- commandArgs(TRUE); Sys.setenv(CS_NO_RUN = '1', OVID_RUN_SYNC = '1', OVID_TEST_KILL_AT = a[4], OVID_TEST_KILL_MARK = a[5]); setwd(a[1]); suppressMessages(source('cs_pipeline.R'))",
+  writeLines(c("a <- commandArgs(TRUE)",
+               "Sys.setenv(CS_NO_RUN = '1', OVID_RUN_SYNC = '1')",
+               "setwd(a[1])",
+               "suppressMessages(source('cs_pipeline.R'))",
+               "run_checkpoint <- function(name) if (identical(name, a[4])) {",
+               "  writeLines(name, a[5])",
+               "  tools::pskill(Sys.getpid(), if (is.na(tools::SIGKILL)) tools::SIGTERM else tools::SIGKILL)",
+               "}",
                "say <- function(...) invisible(NULL); cfg <- CFG; cfg$raw_dirs <- a[2]; cfg$project_dir <- a[3]; cfg$make_plots <- FALSE; cfg$write_stitched <- FALSE",
                "invisible(capture.output(run_pipeline(cfg)))"), ch)
   mark <- file.path(root, "kill_reached")              # written by the child at the checkpoint: a launch error is not taken for a crash

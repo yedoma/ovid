@@ -110,7 +110,11 @@ wb_gs_sel_table <- function(cc, g) {
 }
 # The set-up tables as qc_survey() reads them, from their editors (or from disk before an editor has read its table).
 wb_cfg <- function(E) {
-  one <- function(k) { d <- E[[k]]$data(); d <- if (is.null(d)) load_configs(CFG)[[k]] else as.data.table(d); ensure_cols(copy(d), cfg_cols(k)) }
+  one <- function(k) {
+    d <- E[[k]]$data()
+    d <- if (is.null(d)) read_configs(CFG)[[k]] else as.data.table(d)
+    ensure_cols(copy(d), cfg_cols(k))
+  }
   q <- one("qc"); if (!"rule_id" %in% names(q)) q[, rule_id := ""]
   list(qc = q, manual = one("manual"), electrodes = one("electrodes"))
 }

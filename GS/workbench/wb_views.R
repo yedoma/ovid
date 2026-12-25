@@ -33,12 +33,109 @@ wb_editdata_ui <- function() div(class = "wb-std d-tool",
   DT::DTOutput("wbe_rules"), div(class = "wb-inline", style = "margin:6px 0 14px", actionButton("wbe_rule_pick", "Select matching", class = "wb-btn sm")),
   tags$h2(class = "wb-h2", "QC profiles"),
   uiOutput("wbe_profiles"),
-  p(class = "wb-p", style = "color:var(--wb-fg2)", "Each profile's limits are edited on the QC page (qc_profiles.csv). Shift, reverse and scale of the line are not here yet: they need a scan to apply geometry corrections."))
+  p(class = "wb-p", "Edit profile limits on the QC page."),
+  tags$h2(class = "wb-h2", "Profile placement"),
+  p(class = "wb-p", "Move the horizontal positions for this survey. Measurements and heights stay unchanged."),
+  actionButton("wbe_place", "Shift, reverse or scale", class = "wb-btn sm"))
+
+# Keep a malformed saved value visible so it can be repaired without editing a CSV.
+placement_form <- function(row) {
+  field <- function(name, fallback) {
+    x <- trimws(as.character(row[[name]]))
+    if (!length(x) || is.na(x[1]) || !nzchar(x[1])) fallback else x[1]
+  }
+  reverse <- tolower(field("profile_reverse", "false"))
+  list(
+    scale = field("profile_scale", "1"),
+    shift = field("profile_shift_m", "0"),
+    reverse = if (reverse %in% c("true", "yes", "1")) "yes" else if (reverse %in% c("false", "no", "0")) "no" else ""
+  )
+}
+
+placement_error <- function(scale, shift, reverse) {
+  number <- function(x) {
+    if (length(x) != 1L || !(is.numeric(x) || is.character(x))) return(NA_real_)
+    suppressWarnings(as.numeric(x))
+  }
+  factor <- number(scale)
+  if (!is.finite(factor) || factor <= 0) return("Enter a distance scale greater than zero. Use 1 for no scaling.")
+  if (!is.finite(number(shift))) return("Enter a shift in metres. Use 0 for no shift.")
+  if (length(reverse) != 1L || !reverse %in% c("yes", "no")) return("Choose whether to reverse the line.")
+  NULL
+}
 
 # ---- server -----------------------------------------------------------------------------------------------------------
 # ctx: the environment of wb_server (std, E, key, part, dat, flags_now, cfg_now, prof_now, view, pick).
 wb_views_server <- function(input, output, session, ctx) {
-  std <- ctx$std; pick <- ctx$pick
+  std <- ctx$std
+  pick <- ctx$pick
+  placement <- reactiveVal(NULL)
+  survey_editor <- std$E$surveys
+  observeEvent(input$wbe_place, {
+    sid <- req(ctx$key())
+    if (is_imported()) return(showNotification("Open the source project to rescan a line.", type = "message"))
+    if (survey_editor$dirty() || !survey_editor$fresh()) {
+      return(showNotification("Finish editing the surveys table first.", type = "warning"))
+    }
+    d <- as.data.table(survey_editor$data())
+    row <- d[survey_id == sid]
+    if (nrow(row) != 1) return(showNotification("Expected one row for this survey.", type = "error"))
+    settings <- placement_form(row)
+    placement(list(sid = sid, path = survey_editor$path(), stamp = file_stamp(survey_editor$path())))
+    showModal(modalDialog(
+      title = paste("Profile placement", sid),
+      p("Reverse swaps the endpoints. Scale multiplies horizontal distances from the start. Shift is applied last."),
+      selectInput("wbe_reverse", "Reverse the line", c("Choose…" = "", "No" = "no", "Yes" = "yes"),
+                  selected = settings$reverse, selectize = FALSE),
+      textInput("wbe_scale", "Distance scale", settings$scale),
+      textInput("wbe_shift", "Shift along the line (m)", settings$shift),
+      uiOutput("wbe_place_feedback"),
+      p("Save, then rescan to update plots and exports. Cancel discards these changes."),
+      footer = tagList(
+        actionButton("wbe_place_reset", "Use original positions"),
+        modalButton("Cancel"),
+        actionButton("wbe_place_save", "Save placement", class = "btn-primary")
+      )
+    ))
+  })
+  placement_issue <- reactive(placement_error(input$wbe_scale, input$wbe_shift, input$wbe_reverse))
+  output$wbe_place_feedback <- renderUI({
+    issue <- placement_issue()
+    if (!is.null(issue)) return(div(class = "alert alert-warning", role = "alert", issue))
+    if (as.numeric(input$wbe_scale) == 1 && as.numeric(input$wbe_shift) == 0 && input$wbe_reverse == "no") {
+      return(p("The original positions will be used."))
+    }
+    p("Only horizontal positions will change. Measurements and heights stay the same.")
+  })
+  observeEvent(input$wbe_place_reset, {
+    req(placement())
+    updateTextInput(session, "wbe_scale", value = "1")
+    updateTextInput(session, "wbe_shift", value = "0")
+    updateSelectInput(session, "wbe_reverse", selected = "no")
+  })
+  observeEvent(input$wbe_place_save, {
+    target <- req(placement())
+    if (!identical(target$sid, ctx$key()) || !identical(target$path, survey_editor$path()) ||
+        !identical(target$stamp, file_stamp(target$path)) || survey_editor$dirty()) {
+      return(showNotification("The survey changed. Reopen Profile placement.", type = "warning"))
+    }
+    if (is_imported()) return(showNotification("Open the source project to edit placement.", type = "warning"))
+    issue <- placement_issue()
+    if (!is.null(issue)) return(showNotification(issue, type = "error"))
+    rows <- ensure_cols(copy(as.data.table(survey_editor$data())), SURVEY_COLS)
+    if (nrow(rows[survey_id == target$sid]) != 1L) {
+      return(showNotification("Expected one row for this survey. Reopen Profile placement.", type = "error"))
+    }
+    rows[survey_id == target$sid, `:=`(
+      profile_shift_m = trimws(as.character(input$wbe_shift)),
+      profile_scale = trimws(as.character(input$wbe_scale)),
+      profile_reverse = as.character(input$wbe_reverse == "yes")
+    )]
+    if (!isTRUE(survey_editor$replace(rows)) || survey_editor$dirty()) return()
+    placement(NULL)
+    removeModal()
+    showNotification("Placement saved. Rescan to update plots and exports.", type = "message")
+  })
   updateCheckboxGroupInput(session, "wbs_panels", selected = wb_panels_read(SETTINGS$wb_panels))
   observeEvent(input$wbs_panels, {                                       # the panel choice is remembered on its own
     SETTINGS$wb_panels <<- as.list(input$wbs_panels %||% character()); settings_save(SETTINGS_FILE, SETTINGS["wb_panels"]) }, ignoreInit = TRUE, ignoreNULL = FALSE)

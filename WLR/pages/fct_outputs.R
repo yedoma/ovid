@@ -17,6 +17,12 @@ load_outputs <- function(pd) {
     d <- if (file.exists(p) && file.info(p)$size > 0) tryCatch(fread(file = p, na.strings = c("", "NA")), error = function(e) data.table()) else data.table()
     if (!is.null(OUT_COLS[[f]])) for (v in setdiff(OUT_COLS[[f]], names(d))) set(d, j = v, value = if (nrow(d)) NA else logical())   # a run that wrote none (every logger waiting in Needs you)
     for (v in intersect(SERIAL_COLS, names(d))) set(d, j = v, value = as.character(d[[v]]))
+    # A column of midnight values can be read as IDate. Preserve its date class until conversion.
+    if (f == "files.csv") {
+      for (col in intersect(c("first_ts", "last_ts"), names(d))) {
+        if (inherits(d[[col]], "Date")) set(d, j = col, value = as.POSIXct(d[[col]], tz = "UTC"))
+      }
+    }
     if (ts && nrow(d)) fix_ts_cols(d) else d }
   deps <- rd("deployments.csv")                                         # a run before 0.11.0 has no measured_to or offset_source
   if (nrow(deps)) for (v in setdiff(c("measured_to", "offset_source"), names(deps))) set(deps, j = v, value = NA_character_)
@@ -36,4 +42,14 @@ bo_suggested_groups <- function(sugg, y) {
   sc <- as.data.table(sugg)[as.character(year) == as.character(y)]; if (!nrow(sc)) return(empty)
   best <- sc[order(group, -score)][, .(primary = as.character(serial[1]), secondary = if (.N > 1) as.character(serial[2]) else ""), by = group]
   data.frame(year = as.character(y), group = best$group, primary = best$primary, secondary = best$secondary, notes = "suggested", stringsAsFactors = FALSE)
+}
+
+# Use the saved scan so the warning also covers projects opened without their source folders.
+single_time_files <- function(files) {
+  needed <- c("use", "rows", "first_ts", "last_ts", "rel")
+  if (!all(needed %in% names(files))) return(character())
+  hit <- files$use %in% TRUE & files$rows > 1 & files$first_ts == files$last_ts
+  i <- which(hit)
+  if (!length(i)) return(character())
+  sprintf("%s (%s readings)", files$rel[i], files$rows[i])
 }

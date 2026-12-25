@@ -123,7 +123,10 @@ view_error_current <- function(p) {
 view_geometry <- function(e) {
   if (is.null(e) || !nrow(e)) return(plotly_layout(plotly::plot_ly(type = "scatter", mode = "markers"), "Distance (m)", "Elevation (m)"))
   e <- copy(e)[order(electrode)]; e[, s := c(0, cumsum(sqrt(diff(x)^2 + diff(y)^2)))]
-  st <- diff(e$s); sp <- median(st); gap <- c(FALSE, abs(st - sp) > 0.05 * sp)
+  if ("station_m" %in% names(e)) e[, s := station_m]
+  st <- abs(diff(e$s))
+  sp <- median(st)
+  gap <- c(FALSE, abs(st - sp) > 0.05 * sp)
   plotly::plot_ly() |>
     plotly::add_lines(data = e, x = ~s, y = ~z, name = "ground", line = list(color = PAL$fg4, width = 1), hoverinfo = "none") |>
     plotly::add_markers(data = e, x = ~s, y = ~z, name = "electrodes", text = ~sprintf("electrode %d<br>x %s  y %s  z %s", electrode, fmtv(x), fmtv(y), fmtv(z)),

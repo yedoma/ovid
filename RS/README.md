@@ -15,6 +15,10 @@ Catalogues archived drone flights, imagery, LiDAR and GIS layers from file heade
 | GIS layers: shapefile, GeoJSON, GPX | Shareable viewer zip |
 | GNSS survey files |  |
 
+In Simple, open View and use Previous and Next to browse each group in pages of 50.
+Select a flight name to see its details. Search narrows the list across groups.
+Undo in Edit checks all affected tables before restoring a save and names any table with a newer edit.
+
 ## Open it
 
 - **Mac:** double-click `Open RS (Mac).command` in the Ovid_Apps folder. The first time, right-click > Open if macOS warns.

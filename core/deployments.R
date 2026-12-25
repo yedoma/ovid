@@ -243,7 +243,7 @@ dep_check <- function(project_dir, scan) {
 # sheet row's From and To, so the row matches by dates from then on. rows: from dep_check()$rows (serial, site, station, from,
 # to as the sheet has them; first_record, last_record). Returns the sheet as written (NULL when nothing changed).
 DEP_SUGGESTED <- c("name", "only", "year", "month")
-dep_accept_dates <- function(project_dir, rows, who = "app") {
+dep_accept_dates <- function(project_dir, rows, who = "app") project_guarded(project_dir, function() {
   p <- dep_sheet_path(project_dir); r <- as.data.table(rows)[match %in% DEP_SUGGESTED & !is.na(first_record) & !is.na(last_record)]
   if (!file.exists(p) || !nrow(r)) return(NULL)
   d <- read_cfg(p); nm <- dep_names(names(d))
@@ -254,7 +254,7 @@ dep_accept_dates <- function(project_dir, rows, who = "app") {
   i <- match(paste(r$.serial %||% dep_serial(r$serial), r$site, r$station, r$from, r$to, sep = "\r"), key); ok <- !is.na(i); if (!any(ok)) return(NULL)
   for (f in c("from", "to")) { v <- g(f); v[i[ok]] <- dep_day(if (f == "from") r$first_record[ok] else r$last_record[ok]); set(d, j = cs[[f]], value = v) }
   backup_cfg(p, d, who, "matches accepted"); fwrite_safe(d, p); invisible(d)
-}
+})
 # Rows for the sheet from deployments found and not claimed: serial, the name saved in the files as the station (to check), the
 # record's first and last day as From and To.
 dep_rows_found <- function(un) data.table(serial = un$serial, site = "", station = sub(";.*$", "", un$names_in_files), latitude = "", longitude = "",
@@ -281,12 +281,13 @@ dep_split_rows <- function(d, serial, at, note = DEP_SPLIT_NOTE, place = list())
   for (k in intersect(names(place), c("site", "station"))) if (length(place[[k]]) == 1 && !is.na(place[[k]])) set(blank, j = k, value = as.character(place[[k]]))
   rbind(d, blank)
 }
-dep_split <- function(project_dir, serial, at, note = DEP_SPLIT_NOTE, who = "app", place = list()) {
+dep_split <- function(project_dir, serial, at, note = DEP_SPLIT_NOTE, who = "app", place = list())
+  project_guarded(project_dir, function() {
   p <- dep_sheet_path(project_dir); dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
   d <- if (file.exists(p)) dep_sheet_raw(project_dir) else empty_cfg(DEPLOY_COLS); if (is.null(d)) stop(DEPLOY_SHEET, " cannot be read")
   out <- dep_split_rows(d, serial, at, note, place); if (identical(nrow(out), nrow(d))) return(invisible(FALSE))
   backup_cfg(p, out, who, "split"); fwrite_safe(out, p); invisible(TRUE)
-}
+})
 # The splits the sheet holds: for each serial with more than one row, the From of every row after its first (serial, at).
 dep_splits <- function(d) {
   if (is.null(d) || !nrow(d) || !all(c("serial", "from") %in% names(d))) return(data.table(serial = character(), at = character()))

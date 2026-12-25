@@ -141,6 +141,7 @@ Records read are compared with the count in the header: fewer means **incomplete
   mixed. A survey is named after the array of at least 80 % of its measurements, else *mixed, mostly ...*.
 - **Pseudo-depth** = 0.19 x the distance between the outermost electrodes, below the centre of the four electrodes: close to the
   median depth of investigation (Edwards 1977; Loke 1999, Table 2). It is a plotting convention, not an image of the ground.
+- **Profile placement.** In Workbench, open Edit data and choose Shift, reverse or scale. Reversing exchanges the endpoints. Scale multiplies horizontal distances from the start, then the shift moves the line in metres. Rescan to apply. The instrument coordinates remain in the columns ending in `_as_read`. Heights, geometric factors and apparent resistivity are unchanged. Reset with scale 1, shift 0 and Reverse off, then rescan.
 - **Elevations** can be added per survey on the Geometry tab (CSV with electrode and elevation, or distance and elevation,
   interpolated). They change only the z of the electrodes; the instrument's apparent resistivity is kept as read.
 
@@ -199,7 +200,7 @@ Slater et al. (2000); Koestel et al. (2008); Tso et al. (2017); Blanchy et al. (
 `catalogue/survey_stats.csv` holds, for each survey and profile, the distribution of apparent resistivity, V/I, current, voltage,
 repeat error, contact resistance and IP: n, minimum, 5th, 25th, 50th, 75th and 95th percentiles, maximum, mean and standard
 deviation, for all measurements and for those passing QC. Statistics work on empty and partial surveys. The Reference page in the
-app explains every statistic shown.
+app explains every statistic shown. Select a survey with measurements. In Geometry, Quality control or Statistics, choose Show on my data to see its plots without changing Survey display settings.
 
 ## 7. Metadata, projects and transects
 

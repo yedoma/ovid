@@ -4,6 +4,31 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 ## Unreleased: v1.1.0 candidate (core 1.16.0, CS 1.12.0, WLR 0.13.0, GT 1.9.0, GS 0.6.0, RS 0.7.0; not tagged)
 
+**Fixed (editor saves and scrolling, 2026-12-16)**
+
+- A failed save keeps edits pending. GS and RS long tables now draw 28-pixel rows in Shiny. GS preserves heights on reversed lines and checks elevation IDs.
+
+**Added (GS Reference and imports, 2026-12-16)**
+
+- GS shows survey plots from Reference and checks electrode fields in the table import preview.
+- **Output changes:** No change to processing. Other apps keep their existing Reference controls.
+
+**Fixed (run recovery, 2026-12-16)**
+
+- Linux checks process age using boot ticks. Final journal errors release the project lock.
+- Crash injection now lives in test children only.
+- **Output changes:** None. An interrupted run still uses its recovery journal.
+
+**Fixed (project table writes, 2026-12-16)**
+
+- Checked project edits before writing through linked folders. GS reads missing settings as defaults when browsing.
+- **Output changes:** None for ordinary projects. An unsafe destination stops the edit before writing.
+
+**Fixed (CR10X Match, 2026-12-16)**
+
+- CS saves pending edits under the existing project lock. A failed or conflicting save stops matching.
+- **Output changes:** Matching now uses the edited table. Existing outputs are unchanged until matching runs again.
+
 **Release stability (2026-11-03).** Raw folders protected through links and hard links in every write path (runs, recovery,
 page actions in CS and RS); one run at a time by an authoritative lock; recovery after an interruption journalled, resumable
 and checked byte for byte; CS program files read without running code; GS catalogue imports open as new copies; the RS

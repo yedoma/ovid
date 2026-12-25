@@ -278,8 +278,8 @@ run_pipeline_steps <- function(cfg = CFG) {
     if (length(ecs)) {
       lo <- if ("ec_low" %in% ecs) dt$ec_low else NA_real_; hi <- if ("ec_full" %in% ecs) dt$ec_full else if ("ec" %in% ecs) dt$ec else NA_real_
       dt[, ec_uscm := ifelse(!is.na(lo) & (is.na(hi) | hi < 1000), lo, hi)]
-      dt[, spc_uscm := if ("ec_spc" %in% names(dt)) ec_spc else spc25(ec_uscm, temp_c %||% 25, cfg$ec_alpha)]
-      if (!"temp_c" %in% names(dt)) dt[, spc_uscm := ec_uscm]
+      dt[, spc_uscm := if ("temp_c" %in% names(dt)) spc25(ec_uscm, temp_c, cfg$ec_alpha) else ec_uscm]
+      if ("ec_spc" %in% names(dt)) dt[is.finite(ec_spc), spc_uscm := ec_spc]
     }
     dt[, c(intersect(c("pres", "temp", "ec_low", "ec_full", "ec", "ec_spc", "unit_temp"), names(dt))) := NULL]
     kind <- if (s %in% baro_serials) "baro" else if (length(ecs) && all(is.na(dt$pres_kpa))) "ec" else "water"

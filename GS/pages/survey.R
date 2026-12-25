@@ -41,9 +41,15 @@
     if (e$model == "fixed") e$source else sprintf("%s, e = %s, r\u00b2 %.2f; %s.", e$model, if (e$model == "power") sprintf("%.3g |R|^%.3g", e$a, e$b) else sprintf("%.3g + %.3g |R|", e$a, e$b), e$r2, e$source) })
   observeEvent(input$elev_clear, { if (!wb_made(E$elevations)) return(); e <- ELEV(); if (input$survey %in% e$survey_id) { save_elev(e[survey_id != input$survey]); showNotification("Added elevations removed", type = "message") } })
   output$survey_table <- renderDT({ p <- vdat()
-    ovid_dt(p[, .(`#` = meas_id, A = a, B = b, M = m, N = n, `App. resistivity (ohm-m)` = signif(rhoa_ohmm, 4), `V/I (ohm)` = signif(resistance_ohm, 4),
+    ovid_long_table(p[, .(`#` = meas_id, A = a, B = b, M = m, N = n,
+                    `App. resistivity (ohm-m)` = signif(rhoa_ohmm, 4), `V/I (ohm)` = signif(resistance_ohm, 4),
                     `Current (mA)` = signif(current_ma, 4), `Voltage (mV)` = signif(voltage_mv, 4), `Error (%)` = error_pct, `Contact (ohm)` = signif(contact_ohm, 4),
-                    Array = nice_array(array), Time = if (inherits(datetime, "POSIXct")) format(datetime, "%H:%M:%S", tz = "UTC") else substr(as.character(datetime), 12, 19), Flags = flag)], page = 50, opts = list(scrollY = "520px", dom = "tip")) })
+                    Array = nice_array(array),
+                    Time = if (inherits(datetime, "POSIXct"))
+                      format(datetime, "%H:%M:%S", tz = "UTC") else
+                      substr(as.character(datetime), 12, 19), Flags = flag)],
+                    height = "520px", dom = "fti")
+  })
   output$survey_about <- renderUI(facts_ui(survey_facts(s1())))
   output$survey_head <- renderUI({ s <- s1(); l <- survey_label(s)
     tg <- c(s$model_lbl, s$array_lbl, if (!is.na(s$n_electrodes)) sprintf("%d electrodes at %g m", s$n_electrodes, s$spacing_m),
@@ -67,7 +73,7 @@
                  quality_notes = trim(input$m_qnotes), project = trim(input$m_project), site = trim(input$m_site),
                  operator = trim(input$m_operator), instrument_model = { m <- trim(input$m_instrument %||% ""); if (m == (s$file_model %|na|% "")) "" else m }, conditions = trim(input$m_conditions), ground_conditions = trim(input$m_ground), notes = trim(input$m_notes),
                  electrode_contact = trim(input$m_contact %||% ""))   # the transect and the inversion fields are kept as they are
-    cf <- load_configs(CFG)$surveys
+    cf <- read_configs(CFG)$surveys
     if (!sid %in% cf$survey_id) cf <- rbind(cf, ensure_cols(data.table(survey_id = sid), SURVEY_COLS)[, ..SURVEY_COLS])
     for (k in names(vals)) set(cf, which(cf$survey_id == sid), k, vals[[k]])
     write_cfg(cf, CFG$project_dir, "surveys", who = "app")
@@ -96,9 +102,51 @@
   dl_label <- function(s) { p <- input$dl_profile %||% ""
     if (identical(p, "live")) paste0(if (nzchar(input$profile %||% "")) input$profile else "no_profile", "_adjusted") else if (nzchar(p)) p else cat_profile(s) }
   output$dl_survey <- downloadHandler(filename = function() fname(s1(), dl_label(s1())), content = function(file) {   # named by the profile it uses
-    s <- s1(); p <- input$dl_profile %||% ""; d <- read_meas(s$survey_id); cf <- load_configs(CFG)
+    s <- s1(); p <- input$dl_profile %||% ""; d <- read_meas(s$survey_id); cf <- read_configs(CFG)
     if (identical(p, "live")) return(export_survey(s, d, qc_survey(d, s$survey_id, s$type, live(), "live", cf$manual, s, cf$electrodes), live(),
                                                    paste0(input$profile, " (adjusted)"), file, manual = cf$manual))
     prof <- if (nzchar(p)) p else cat_profile(s)
     fl <- if (identical(prof, cat_profile(s))) survey_flags(s) else qc_survey(d, s$survey_id, s$type, qc(), prof, cf$manual, s, cf$electrodes)
     export_survey(s, d, fl, profile_rows(qc(), prof, s$type), prof, file, manual = cf$manual) })
+
+  # The example is read-only and leaves the Survey page's display controls alone.
+  example_sid <- reactive({
+    rv$tick
+    gs_example_survey(cat_s(), input$survey, has_meas)
+  })
+  example_ui <- function(title) {
+    views <- gs_example_views(title)
+    if (!length(views)) return(NULL)
+    if (is.null(example_sid())) return(span(class = "dim", "Choose a survey with measurements to see an example."))
+    actionButton("ref_example", "Show on my data", class = "btn-sm")
+  }
+  example_views <- reactive({
+    req(input$ref_pick)
+    topic <- example_topics[id == input$ref_pick, title]
+    if (length(topic) == 1) gs_example_views(topic) else character()
+  })
+  observeEvent(input$ref_example, {
+    sid <- example_sid()
+    views <- example_views()
+    if (is.null(sid) || !length(views)) return()
+    showModal(modalDialog(
+      title = paste("Survey", sid), size = "l", easyClose = TRUE,
+      selectInput("ref_view", "Show", choices = views),
+      plotly::plotlyOutput("ref_plot", height = "440px"),
+      textOutput("ref_model"), footer = modalButton("Close")
+    ))
+  })
+  example_data <- reactive({
+    req(input$ref_view, input$ref_view %in% example_views())
+    ELEV()
+    read_meas(req(example_sid()))
+  })
+  output$ref_plot <- plotly::renderPlotly({
+    req(input$ref_view)
+    sid <- req(example_sid())
+    gs_example_plot(input$ref_view, example_data(), survey_flags(as.list(cat_s()[survey_id == sid][1])),
+                    read_part(sid, "contact.csv"))
+  })
+  output$ref_model <- renderText({
+    if (identical(input$ref_view, "Error model")) error_model(example_data())$source else ""
+  })

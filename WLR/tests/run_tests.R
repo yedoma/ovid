@@ -319,6 +319,98 @@ check("a corrupt altitude is ignored", is.na(read_solinst_xle(xf)$meta$altitude_
 rf <- report_write(baro_check_report("Test_A", "Test_B", r1, "check", FALSE, NULL), file.path(tempdir(), "baro_check_test"), "html", NORD)
 check("the check's report renders, with the exact R code and the decision", { h <- paste(readLines(rf[1], warn = FALSE), collapse = ""); grepl("theil_sen", h) && grepl("mk_hamed_rao", h) && grepl("Offset found", h) })
 
+local({
+  source(file.path(here, "pages", "fct_outputs.R"), local = TRUE)
+  t0 <- as.POSIXct("2026-01-01", tz = "UTC")
+  files <- data.table(
+    rel = c("clock.hobo", "clock.csv", "normal.csv", "unused.csv", "single.csv", "unknown.csv"),
+    use = c(TRUE, TRUE, TRUE, FALSE, TRUE, TRUE),
+    rows = c(3L, 4L, 2L, 8L, 1L, 5L),
+    first_ts = t0,
+    last_ts = t0 + c(0, 0, 60, 0, 0, NA)
+  )
+  project <- tempfile("clock_view")
+  audit_dir <- file.path(project, "output", "audit")
+  dir.create(audit_dir, recursive = TRUE)
+  fwrite(data.table(site = "Test"), file.path(audit_dir, "summary.csv"))
+  fwrite(files, file.path(audit_dir, "files.csv"), dateTimeAs = "write.csv")
+  saved <- load_outputs(project)$files
+  check("Date-only midnight columns survive reopening a saved scan",
+        all(saved$first_ts == t0) && identical(single_time_files(saved), single_time_files(files)))
+  check("Home and Raw files identify downloads with multiple readings at only one time",
+        identical(single_time_files(files), c("clock.hobo (3 readings)", "clock.csv (4 readings)")))
+  check("The clock warning stays hidden for empty and older scans and for normal or unused files",
+        !length(single_time_files(NULL)) && !length(single_time_files(files[, .(rel)])) &&
+          !length(single_time_files(files[3:6])))
+})
+
+# A synthetic U24-001 with two known calibrations and two records. No field files are used.
+local({
+  folder <- tempfile("u24")
+  dir.create(folder)
+  path <- file.path(folder, "test.hobo")
+  tlv <- function(tag, v) c(as.raw(c(0x88, tag, length(v))), v)
+  cal <- function(x) tlv(49, writeBin(as.numeric(x), raw(), size = 4, endian = "big"))
+  header <- c(charToRaw("HOBO"), tlv(5, charToRaw("HOBO U24-001 Conductivity")),
+              tlv(6, charToRaw("10000008")), tlv(7, as.raw(c(20, 22, 8, 19, 12, 0, 0, 0))),
+              tlv(8, as.raw(c(0, 0, 7, 8))), tlv(20, charToRaw("GMT-07:00")),
+              cal(c(0, 1, rep(0, 7), 30000)), cal(c(0, 2, rep(0, 7), 30000)), cal(c(-10, 0.5, 0)),
+              rep(c(tlv(11, as.raw(1)), tlv(12, as.raw(0))), 3))
+  pad <- 4L * ((length(header) + 5L) %/% 4L) - length(header)
+  bits <- function(x, n) rev(as.integer(intToBits(x))[seq_len(n)])
+  record <- function(a, b, t) c(bits(a, 16), bits(b, 16), bits(t, 12))
+  stream <- c(record(100, 80, 30), record(105, 85, 32))
+  writeBin(c(header, as.raw(rep(255, pad)), packBits(as.integer(matrix(stream, 8)[8:1, ]), "raw")), path)
+  d <- read_hobo_decoded(path)
+  check("U24 decodes both ranges, temperature and the interval without a pressure column",
+        near(d$data$ec_low, c(100, 105)) && near(d$data$ec_full, c(160, 170)) &&
+          near(d$data$temp, c(5, 6)) && !"pres" %in% names(d$data) &&
+          diff(as.numeric(d$data$TIMESTAMP)) == 1800 && d$meta$offset_hours == -7)
+  found <- discover_files(list(raw_dirs = folder))
+  check("WLR discovers an unpaired U24 with units and row count",
+        found[name == "test.hobo", use && format == "hobo_decoded" && unit_ec == "uS/cm" &&
+          is.na(unit_pres) && rows == 2 && interval_s == 1800])
+  writeLines(c('"Plot Title: 10000008"',
+               '"#","Date Time, GMT-07:00","Low Range, uS/cm (LGR S/N: 10000008, SEN S/N: 10000008)"',
+               '1,09/01/25 01:00:00 PM,70'), file.path(folder, "test.csv"))
+  unrelated <- discover_files(list(raw_dirs = folder))
+  check("An unrelated export from the same logger cannot hide binary readings", sum(unrelated$use) == 2)
+  header <- c('"Plot Title: 10000008"',
+              paste0('"#","Date Time, GMT-07:00","Low Range, uS/cm (LGR S/N: 10000008, SEN S/N: 10000008)",',
+                     '"Full Range, uS/cm","Temp, C","Specific Conductance, uS/cm"'))
+  row <- '1,08/19/22 12:00:00 PM,101,161,5,151'
+  export <- function(rows) {
+    writeLines(c(header, rows), file.path(folder, "test.csv"))
+    discover_files(list(raw_dirs = folder))
+  }
+  partial <- export(row)
+  joined <- stitch_serial(partial[use == TRUE], list())$data
+  check("Partial U24 export takes precedence only at its own timestamp",
+        nrow(joined) == 2 && near(joined$ec_low, c(101, 105)) && is.na(joined$ec_spc[2]))
+  missing <- export(c(row, '2,08/19/22 12:30:00 PM,106,171,NaN,152'))
+  check("An incomplete export cannot replace a complete U24 record",
+        near(stitch_serial(missing[use == TRUE], list())$data$temp, c(5, 6)))
+  paired <- export(c(row, '2,08/19/22 12:30:00 PM,106,171,6,152'))
+  check("A paired CSV still wins over the U24 binary",
+        paired[name == "test.hobo", !use && status == "paired_hobo"] && paired[name == "test.csv", use])
+  for (action in c("ignore", "serial", "tz")) {
+    rule <- data.table(file = "test.csv", action = action, serial = "12345", offset_hours = "-6",
+                       reason = "test", author = "")
+    revised <- apply_file_rules(copy(paired), rule)
+    check(paste("A U24 binary remains available after a CSV rule for", action),
+          revised[name == "test.hobo", use && status == "ok" && rows == 2 && is.na(pair)])
+  }
+  writeLines(c(header, '1,08/19/22 12:30:00 PM,108,172,NaN,151', '2,08/19/22 01:00:00 PM,110,175,8,154'),
+             file.path(folder, "later.csv"))
+  overlap <- discover_files(list(raw_dirs = folder))
+  kept <- stitch_serial(overlap[use == TRUE], list())$data
+  check("A later incomplete export cannot displace a complete CSV row", near(kept$temp, c(5, 6, 8)))
+  writeBin(charToRaw("\001HOBO U24-001 Conductivity\00210000008\002Upland\002"), path)
+  broken <- discover_files(list(raw_dirs = folder))
+  check("A bad binary is reported even beside a same-name CSV",
+        broken[name == "test.hobo", status == "unreadable" && !use && nzchar(note)] &&
+          broken[name == "test.csv", use])
+})
 cat("temperature loggers are left to GT\n")
 td <- file.path(tempdir(), paste0("wlr_temp_", as.integer(Sys.time()))); dir.create(file.path(td, "2025"), recursive = TRUE)
 hrow <- function(n, v) sprintf("%d,09/0%d/25 01:00:00 PM,%s", n, n, v)

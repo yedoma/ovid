@@ -309,6 +309,14 @@ view_radargram <- function(m, dt_ns, x = NULL, xlab = "Trace", vaxis = "time", v
   p
 }
 
+# An empty scan has no columns. Only load tracks with a GPS file.
+gpr_track_list <- function(lines) {
+  paths <- lines[["cor"]]
+  keep <- !is.na(paths) & nzchar(trimws(paths))
+  if (!any(keep)) return(list())
+  setNames(lapply(paths[keep], read_cor), lines[["line"]][keep])
+}
+
 # The GPS tracks of the lines that have a .cor, the picked line in the accent colour. tracks: named list of read_cor() tables.
 gpr_map <- function(tracks, selected = "", basemap = "satellite", markers = NULL) {
   g <- plotly::plot_ly(); ll <- list()

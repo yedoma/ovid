@@ -118,14 +118,30 @@ discover_files <- function(cfg) {
 #          A .hobo paired with a temperature logger's CSV, or of a temperature-only model with no CSV, is a temperature logger too.
 # .xle  -> its Solinst CSV (same serial and same first and last time stamps); the .xle supplies the data, the CSV is
 #          a cross-check. A Solinst CSV with no .xle supplies the data itself.
-HOBO_TEMP_MODELS <- "U12|U23|UA-00[12]|UX100|MX220[12]|TidbiT|Pendant"   # temperature-only HOBO models
+HOBO_TEMP_MODELS <- "U12|UTBI-001|U23|UA-00[12]|UX100|MX220[12]|TidbiT|Pendant"   # temperature-only HOBO models
+# An export from another deployment can have the same serial and name.
+u24_complete <- function(d) {
+  cols <- c("ec_low", "ec_full", "temp")
+  if (!all(cols %in% names(d))) return(rep(FALSE, nrow(d)))
+  is.finite(d$ec_low) & is.finite(d$ec_full) & is.finite(d$temp)
+}
+
+decoded_metadata <- function(m, i, r) {
+  set(m, i, "format", "hobo_decoded")
+  for (unit in c("pres", "temp", "ec")) set(m, i, paste0("unit_", unit), unname(r$meta$units[unit]))
+  set(m, i, "offset_hours", r$meta$offset_hours)
+  set(m, i, "rows", nrow(r$data))
+  set(m, i, "interval_s", r$meta$interval_s %||% NA_real_)
+  if (nrow(r$data)) { set(m, i, "first_ts", min(r$data$TIMESTAMP)); set(m, i, "last_ts", max(r$data$TIMESTAMP)) }
+}
+
 pair_files <- function(m) {
   stem <- function(x) tolower(tools::file_path_sans_ext(basename(x)))
   ok <- m$status == "ok"
   m[ok & format %in% c("hobo_csv", "solinst_xle"), use := TRUE]
   hc <- which((ok | m$status == "temperature_logger") & m$format == "hobo_csv")
   # .hobo files with no CSV export that core hobo.R can read are decoded in parallel first (read_cached() finds them)
-  dec <- which(ok & m$format == "hobo_binary" & !(m$serial %in% m$serial[hc]) & grepl(HOBO_DECODE_MODELS, m$model))
+  dec <- which(ok & m$format == "hobo_binary" & !(m$serial %in% m$serial[hc]) & grepl(WLR_HOBO_MODELS, m$model))
   dec <- dec[!duplicated(m$md5[dec]) & vapply(dec, function(i) is.null(FILE_CACHE[[m$md5[i]]]) &&
              (is.null(READ_CACHE$dir) || !file.exists(cache_file(READ_CACHE$dir, paste(m$md5[i], "hobo_decoded", sep = "_"), READ_CACHE$key))), NA)]
   if (length(dec)) { if (is.null(READ_CACHE$pre)) READ_CACHE$pre <- new.env()
@@ -133,18 +149,35 @@ pair_files <- function(m) {
     for (k in seq_along(dec)) if (!inherits(got[[k]], "error")) assign(paste(m$md5[dec[k]], "hobo_decoded", sep = "_"), got[[k]], envir = READ_CACHE$pre) }
   for (i in which(ok & m$format == "hobo_binary")) {
     cand <- hc[m$serial[hc] == m$serial[i]]
+    if (length(cand) && grepl("U24-001", m$model[i])) {
+      result <- tryCatch(read_cached(m$path[i], m$md5[i], "hobo_decoded"), error = identity)
+      if (inherits(result, "error")) {
+        set(m, i, "note", conditionMessage(result))
+        set(m, i, "status", "unreadable")
+        set(m, i, "use", FALSE)
+        next
+      }
+      cand <- cand[vapply(cand, function(j) {
+        csv <- read_cached(m$path[j], m$md5[j], "hobo_csv")$data
+        all(result$data$TIMESTAMP %in% csv$TIMESTAMP[u24_complete(csv)])
+      }, logical(1))]
+      if (length(cand)) decoded_metadata(m, i, result)
+    }
     pick <- cand[stem(m$path[cand]) == stem(m$path[i])]
     if (!length(pick)) pick <- cand[!is.na(m$title[cand]) & trim(m$title[cand]) == trim(m$title[i] %||% "")]
     if (!length(pick)) pick <- cand
     if (length(pick)) { set(m, i, "pair", m$path[pick[1]]); set(m, i, "status", if (m$status[pick[1]] == "temperature_logger") "temperature_logger" else "paired_hobo")
       if (is.na(m$model[pick[1]])) set(m, pick[1], "model", m$model[i])
       if (is.na(m$pair[pick[1]])) set(m, pick[1], "pair", m$path[i]) }
-    else if (grepl(HOBO_DECODE_MODELS, m$model[i] %||% "")) { set(m, i, "format", "hobo_decoded"); set(m, i, "use", TRUE)     # read directly (core hobo.R)
+    else if (grepl(WLR_HOBO_MODELS, m$model[i] %||% "")) {
+      set(m, i, "format", "hobo_decoded")
+      set(m, i, "use", TRUE)
       r <- tryCatch(read_cached(m$path[i], m$md5[i], "hobo_decoded"), error = function(e) { set(m, i, "note", conditionMessage(e)); NULL })   # its units (kPa, C), times and rows,
       if (is.null(r)) { set(m, i, "status", "unreadable"); set(m, i, "use", FALSE); next }                                                  # as a CSV's come from the CSV
-      set(m, i, "unit_pres", unname(r$meta$units["pres"])); set(m, i, "unit_temp", unname(r$meta$units["temp"])); set(m, i, "rows", nrow(r$data)); set(m, i, "interval_s", r$meta$interval_s %||% NA_real_)
-      if (nrow(r$data)) { set(m, i, "first_ts", min(r$data$TIMESTAMP)); set(m, i, "last_ts", max(r$data$TIMESTAMP)) }
-      set(m, i, "note", trim(paste(m$note[i] %|% "", "no CSV export: records read from the .hobo file itself"))) }
+      decoded_metadata(m, i, r)
+      set(m, i, "note", trim(paste(m$note[i] %|% "",
+                              "no complete CSV export: records read from the .hobo file itself")))
+    }
     else set(m, i, "status", if (grepl(HOBO_TEMP_MODELS, m$model[i] %||% "")) "temperature_logger" else "hobo_without_csv")
   }
   xl <- which(ok & m$format == "solinst_xle")
@@ -185,6 +218,17 @@ apply_file_rules <- function(m, rules) {
       else m[hit, `:=`(tz_override = off, note = trim(paste(note, sprintf("time zone set to UTC%+g by hand", off))))]
     } else if (a == "baro") m[hit, kind := "baro"] else if (a == "water") m[hit, kind := "water"]
     else problem("file_rules.csv", paste0("row ", k, ": action must be ignore, serial, use, tz, baro or water"))
+  }
+  # Recheck an export after manual exclusions, reassignment or time corrections.
+  for (i in which(m$status == "paired_hobo" & m$format == "hobo_decoded" & grepl("U24-001", m$model))) {
+    j <- match(m$pair[i], m$path)
+    if (is.na(j) || !isTRUE(m$use[j]) || !identical(m$serial[i], m$serial[j]) ||
+        !identical(m$tz_override[i], m$tz_override[j]) || !identical(m$kind[i], m$kind[j])) {
+      if (!is.na(j) && identical(m$pair[j], m$path[i])) set(m, j, "pair", NA_character_)
+      set(m, i, "pair", NA_character_)
+      set(m, i, "use", TRUE)
+      set(m, i, "status", "ok")
+    }
   }
   m
 }

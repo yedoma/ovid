@@ -11,14 +11,27 @@
 
 meta_ensure_file <- function(project_dir, spec, who = "app") {
   if (length(project_dir) != 1 || is.na(project_dir) || !nzchar(trim(project_dir))) return(invisible(FALSE))   # no project folder yet: nothing to write
-  p <- cfg_path_meta(project_dir, "sheet"); dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
-  if (!dir.exists(dirname(p)) || file.access(dirname(p), 2) != 0) return(invisible(FALSE))
-  if (!file.exists(p)) { fwrite(empty_cfg(spec$field), p); return(invisible(TRUE)) }
-  # safe: returns FALSE, which the caller shows as not saved
-  d <- tryCatch(read_cfg(p), error = function(e) NULL); if (is.null(d)) return(invisible(FALSE))
-  nm <- names(d); if (basename(p) == DEPLOY_SHEET) setnames(d, dep_names(nm, spec$field))          # headings as the sheet reads them, so none is doubled
-  miss <- setdiff(spec$field, names(d)); if (length(miss) || !identical(nm, names(d))) { backup_cfg(p, ensure_cols(d, spec$field), who); fwrite_safe(ensure_cols(d, spec$field), p) }
-  invisible(TRUE)
+  p <- cfg_path_meta(project_dir, "sheet")
+  if (file.exists(p)) {
+    nm <- tryCatch(names(read_cfg(p)), error = function(e) NULL)
+    if (!is.null(nm) && all(spec$field %in% nm) &&
+        (basename(p) != DEPLOY_SHEET || identical(nm, dep_names(nm, spec$field)))) return(invisible(TRUE))
+  }
+  project_guarded(project_dir, function() {
+    dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
+    if (!dir.exists(dirname(p)) || file.access(dirname(p), 2) != 0) return(invisible(FALSE))
+    if (!file.exists(p)) { fwrite(empty_cfg(spec$field), p); return(invisible(TRUE)) }
+    # safe: returns FALSE, which the caller shows as not saved
+    d <- tryCatch(read_cfg(p), error = function(e) NULL); if (is.null(d)) return(invisible(FALSE))
+    nm <- copy(names(d))
+    if (basename(p) == DEPLOY_SHEET) setnames(d, dep_names(nm, spec$field))
+    miss <- setdiff(spec$field, names(d))
+    if (length(miss) || !identical(nm, names(d))) {
+      backup_cfg(p, ensure_cols(d, spec$field), who)
+      fwrite_safe(ensure_cols(d, spec$field), p)
+    }
+    invisible(TRUE)
+  })
 }
 
 meta_sheet_ui <- function(id, intro = NULL) { ns <- NS(id)
@@ -37,7 +50,23 @@ meta_sheet_server <- function(id, project_dir, app_fields, found = reactive(NULL
   moduleServer(id, function(input, output, session) {
   ns <- session$ns; ro <- function() isTRUE(get0("VIEWER", inherits = TRUE))
   spec_tick <- reactiveVal(0)
-  spec <- reactive({ tick(); spec_tick(); live_stamp(cfg_path_meta(project_dir(), "fields")); s <- meta_spec(app_fields, project_dir()); if (!ro()) { meta_ensure_file(project_dir(), s); if (!file.exists(cfg_path_meta(project_dir(), "fields"))) meta_write_spec(s, project_dir()) }; s })
+  prepare <- function(s, save = FALSE) {
+    tryCatch({
+      pd <- project_dir()
+      if (!meta_ensure_file(pd, s)) return(FALSE)
+      if (save || !file.exists(cfg_path_meta(pd, "fields"))) meta_write_spec(s, pd)
+      TRUE
+    }, error = function(e) {
+      showNotification(conditionMessage(e), type = "error")
+      FALSE
+    })
+  }
+  spec <- reactive({
+    tick(); spec_tick(); live_stamp(cfg_path_meta(project_dir(), "fields"))
+    s <- meta_spec(app_fields, project_dir())
+    if (!ro()) prepare(s)
+    s
+  })
   heading <- function(s, cols) { i <- match(cols, s$field); lab <- ifelse(is.na(i), cols, s$label[i]); u <- ifelse(is.na(i), "", s$unit[i])
     ifelse(nzchar(u), paste0(lab, " (", u, ")"), lab) }
   show <- function(d, ..., page = 25, opts = list()) { s <- isolate(spec()); hid <- which(names(d) %in% s[!meta_true(show), field]) - 1L
@@ -70,7 +99,10 @@ meta_sheet_server <- function(id, project_dir, app_fields, found = reactive(NULL
     memory = list(get = function() imp_memory_get(project_dir(), "metadata"), put = function(h, m) imp_memory_put(project_dir(), "metadata", h, m)),
     put = function(new, mode, s2) { s <- spec(); k <- keys()[1]
       if (!is.na(k) && !k %in% names(new)[vapply(new, function(v) any(nzchar(v)), NA)]) showNotification(paste0("No column was matched to ", s[field == k, label], ": the rows are added, but left aside until it is filled in."), type = "warning", duration = 8)
-      if (nrow(s2) > nrow(s)) { meta_write_spec(s2, project_dir()); meta_ensure_file(project_dir(), s2); spec_tick(spec_tick() + 1) }
+      if (nrow(s2) > nrow(s)) {
+        if (!prepare(s2, TRUE)) return(FALSE)
+        spec_tick(spec_tick() + 1)
+      }
       if (!E$fresh()) return(FALSE)                            # an unsaved edit here, or a newer save elsewhere: the editor asks first
       E$replace(meta_merge(as.data.table(E$data() %||% data.frame()), new, s2, mode)) })
 
@@ -88,7 +120,8 @@ meta_sheet_server <- function(id, project_dir, app_fields, found = reactive(NULL
   observeEvent(input$nc_add, { lab <- trim(input$nc_label %||% ""); if (!nzchar(lab)) return(ovid_field_error("nc_label", "Give the column a label."))
     s <- spec(); f <- sub("^_+|_+$", "", gsub("[^a-z0-9]+", "_", tolower(lab))); if (!nzchar(f)) f <- "column"; while (f %in% s$field) f <- paste0(f, "_2")
     s2 <- rbind(s, meta_defaults(data.table(field = f, label = lab, type = input$nc_type %||% "text", choices = trim(input$nc_choices %||% ""), use = "")))
-    meta_write_spec(s2, project_dir()); meta_ensure_file(project_dir(), s2); spec_tick(spec_tick() + 1); on_change(); live_touch()
+    if (!prepare(s2, TRUE)) return()
+    spec_tick(spec_tick() + 1); on_change(); live_touch()
     updateTextInput(session, "nc_label", value = ""); updateTextInput(session, "nc_choices", value = "")
     showNotification(paste0("Column '", lab, "' added."), type = "message") })
 

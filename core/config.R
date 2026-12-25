@@ -73,9 +73,13 @@ load_configs <- function(cfg) {
 }
 
 write_cfg <- function(dt, project_dir, what, who = "pipeline") {
-  p <- cfg_path(project_dir, what)
-  backup_cfg(p, dt, who)
-  fwrite_safe(dt, p)
+  write <- function() {
+    p <- cfg_path(project_dir, what)
+    dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
+    backup_cfg(p, dt, who)
+    fwrite_safe(dt, p)
+  }
+  if (identical(who, "app")) project_guarded(project_dir, write) else write()
 }
 
 # Every change to a set-up table keeps the previous version in config/history and a line in change_log.csv.
@@ -120,7 +124,7 @@ backup_cfg <- function(path, new = NULL, who = "", what = "") {
 # but go with the configuration as they are (the review decisions, the deployment sheet's own columns ...).
 config_extra <- function() { x <- get0("CONFIG_EXTRA", ifnotfound = character()); if (is.null(names(x))) stats::setNames(x, x) else x }
 export_config <- function(project_dir, settings, zipfile) {
-  config_migrate(project_dir)
+  config_migrate_guarded(project_dir)
   tmp <- tempfile("ovidcfg_"); dir.create(tmp); on.exit(unlink(tmp, recursive = TRUE), add = TRUE)
   files <- character()
   for (w in names(CONFIG_FILES)) { p <- cfg_path(project_dir, w); if (file.exists(p)) { file.copy(p, file.path(tmp, basename(p))); files <- c(files, basename(p)) } }
@@ -194,7 +198,8 @@ config_after <- function(w, new, project_dir, mode = "replace") {
   list(cur = cur, after = after)
 }
 
-apply_config_import <- function(imp, project_dir, mode = "replace", who = "", what = "import") {
+apply_config_import <- function(imp, project_dir, mode = "replace", who = "", what = "import")
+  project_guarded(project_dir, function() {
   done <- character(); config_migrate(project_dir, who)
   for (w in intersect(names(imp), names(CONFIG_FILES))) {
     p <- cfg_path(project_dir, w); x <- config_after(w, imp[[w]], project_dir, mode)
@@ -206,7 +211,7 @@ apply_config_import <- function(imp, project_dir, mode = "replace", who = "", wh
     if (file.exists(x$path) && identical(config_diff(x$cur, x$after)[, added + removed], 0L)) next
     dir.create(dirname(x$path), recursive = TRUE, showWarnings = FALSE); backup_cfg(x$path, x$after, who, what); fwrite_safe(x$after, x$path); done <- c(done, f) }
   invisible(done)
-}
+})
 # A CONFIG_EXTRA file of an import: the current one and the one after (replaced, or with mode "merge" the rows added).
 config_extra_after <- function(f, new, project_dir, mode = "replace") {
   p <- file.path(path.expand(project_dir), "config", f); cur <- if (file.exists(p)) tryCatch(read_cfg(p), error = function(e) empty_cfg(names(new))) else empty_cfg(names(new))
@@ -234,6 +239,19 @@ CFG_MIGRATED <- "migrated.json"
 cfg_migrated <- function(project_dir) { p <- file.path(path.expand(project_dir), "config", CFG_MIGRATED)
   if (file.exists(p)) try_or(as.list(jsonlite::fromJSON(p)), list(), CFG_MIGRATED) else list() }
 config_folds <- function() { f <- get0("CONFIG_FOLDS", ifnotfound = list()); if (exists("group_split_fold", mode = "function") && exists("dep_split_rows", mode = "function")) f <- c(f, list(group_split_fold())); f }
+# Readers only take a lock when a legacy table actually needs a write.
+# Import and pipeline callers already hold it and call config_migrate directly.
+config_migrate_guarded <- function(project_dir, who = "ovid", raw = character()) {
+  if (length(project_dir) != 1 || is.na(project_dir) || !nzchar(trim(project_dir)) ||
+      isTRUE(get0("VIEWER", inherits = TRUE))) return(invisible(character()))
+  done <- cfg_migrated(project_dir)
+  pending <- vapply(config_folds(), function(f) {
+    is.null(done[[f$from]]) && file.exists(file.path(path.expand(project_dir), "config", f$from))
+  }, logical(1))
+  if (!any(pending)) return(invisible(character()))
+  project_guarded(project_dir, function() config_migrate(project_dir, who), raw = raw)
+}
+
 config_migrate <- function(project_dir, who = "ovid") {
   if (length(project_dir) != 1 || is.na(project_dir) || !nzchar(trim(project_dir)) || isTRUE(get0("VIEWER", inherits = TRUE))) return(invisible(character()))
   cdir <- file.path(path.expand(project_dir), "config"); folds <- config_folds(); done <- character()

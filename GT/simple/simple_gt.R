@@ -70,10 +70,21 @@ sp_gt_depth_problems <- function(x, sgn = 1) { x <- sp_gt_norm(x); z <- typed_de
     else if (i > 1 && !is.na(z[i - 1]) && z[i] <= z[i - 1]) (if (z[i] < 0) "must be lower than the sensor above it on the string" else "must be deeper than the sensor above it") else "", "") }
 # Changes setting the depths of each site (one op per site), as typed.
 sp_gt_depth_ops <- function(sites, x) data.table(type = "field", group = sites, item = "depths", to = paste(sp_gt_norm(x), collapse = ", "))
-# The other sites whose strings have the same model and sensor count as site k.
-sp_gt_same_model <- function(sens, k) { x <- sp_gt_site_sensors(sens, k); if (!nrow(x)) return(character()); m <- unique(x$model[nzchar(x$model)]); if (!length(m)) return(character())
-  o <- sens[nzchar(sensor) & nzchar(site) & site != k & model %in% m]; if (!nrow(o)) return(character())
-  n <- vapply(unique(o$site), function(s) nrow(sp_gt_site_sensors(sens, s)), 0L); sort(names(n)[n == nrow(x)]) }
+# Count the rows the depth editor will actually fill. Historical rows are a fallback for manual copies only.
+sp_gt_choices <- function(sens, k) {
+  x <- sens[nzchar(site) & nzchar(sensor)]
+  groups <- x[, {
+    active <- !nzchar(end)
+    m <- unique(model[active])
+    list(count = if (any(active)) sum(active) else .N,
+         current = if (length(m) == 1L && !is.na(m) && nzchar(trimws(m))) m else "")
+  }, by = site]
+  src <- groups[site == k]
+  if (!nrow(src)) return(list(copy = character(), many = character()))
+  others <- groups[site != k & count == src$count]
+  list(copy = sort(others$site), many = sort(others[nzchar(current) & current == src$current]$site))
+}
+sp_gt_same_model <- function(sens, k) sp_gt_choices(sens, k)$many
 sp_gt_template_for <- function(tp, md) { if (!nrow(tp) || !nzchar(md %||% "")) return(tp[0]); tp[nzchar(model) & vapply(model, function(m) grepl(tolower(m), tolower(md), fixed = TRUE), NA)] }
 # A tile's "Set depths" link: outside the tile's button (core simple_tile), it opens the Edit step's editor on that site.
 sp_gt_depth_link <- function(tile, k) { tile$children <- c(tile$children, list(tags$a(class = "sp-tile-link", href = "#sp-depths",
@@ -346,10 +357,25 @@ simple_server <- function(input, output, session, std) {
     r[, .(item, label, kind, group, first, last, lat, lon)] })
   depths_of <- function(k) { se <- sens()[site == k & nzchar(sensor)]; s1 <- se[!nzchar(end)]; se <- sp_gt_order(if (nrow(s1)) s1 else se); if (!nrow(se)) return("")
     paste0(paste(se$depth_m, collapse = ", "), if (any(se$depth_source %in% SP_GT_ASSUMED)) " (assumed)" else "") }
-  touched <- c("sites.csv", "sensors.csv", vapply(c(RENAMES$site$cols, RENAMES$site$lists), `[`, "", 1))
-  busy <- reactive({ invalidateLater(3000); k <- ls(OVID_PENDING); if (!length(k)) return(character())
-    k <- k[dirname(k) == live_path(file.path(pd(), "config"))]; intersect(unique(basename(k)), touched) })
-  ed <- simple_edit_server("spe", rows, apply = function(ops, who) { r <- sp_gt_apply(pd(), ops, who); std$rv$tick <- isolate(std$rv$tick) + 1; std$mark(); r },
+  touched <- c("sites.csv", "sensors.csv", "sensor_templates.csv", vapply(c(RENAMES$site$cols, RENAMES$site$lists), `[`, "", 1))
+  pending <- function() { k <- ls(OVID_PENDING); if (!length(k)) return(character())
+    k <- k[dirname(k) == live_path(file.path(pd(), "config"))]; intersect(unique(basename(k)), touched) }
+  busy <- reactive({ invalidateLater(3000); pending() })
+  ed <- simple_edit_server("spe", rows, apply = function(ops, who) {
+    project <- live_path(pd())
+    if (length(pending())) stop("Finish the open table edits first.")
+    r <- sp_gt_apply(project, ops, who)
+    refresh <- function() { std$rv$tick <- isolate(std$rv$tick) + 1; std$mark() }
+    restore <- r$undo
+    r$undo <- function() {
+      if (!identical(project, live_path(pd()))) stop("Reopen the project where you saved these changes.")
+      if (length(pending())) stop("Finish the open table edits before using Undo.")
+      restore()
+      refresh()
+    }
+    refresh()
+    r
+  },
     busy = busy, noun = "site", items = "strings",
     fields = list(list(id = "landcover", label = "Land cover", type = "text", get = function(k) { st <- sites_tab(); v <- st$landcover[st$site == k]; if (length(v)) v[1] else "" }),
                   list(id = "depths", label = "Sensor depths, m (changes MAGT and ALT)", type = "readonly", get = depths_of)))
@@ -371,8 +397,9 @@ simple_server <- function(input, output, session, std) {
   output$sp_depths <- renderUI({ se <- sens(); st <- sort(unique(se[nzchar(site) & nzchar(sensor)]$site)); if (!length(st)) return(NULL)
     asm <- asm_sites(); k <- dsite(); if (is.null(k) || !k %in% st) { k <- if (length(asm)) asm[1] else st[1]; isolate(dsite(k)) }
     x <- isolate(dsens()); pv <- isolate(dpend()); z <- if (!is.null(pv)) trim(strsplit(pv, ",")[[1]]) else x$depth_m
-    md <- isolate(dmodel()); hit <- isolate(dhit()); many <- sp_gt_same_model(se, k)
-    cp <- setdiff(unique(se[nzchar(sensor), .N, by = site][N == nrow(x)]$site), k)
+    md <- isolate(dmodel()); hit <- isolate(dhit()); choices <- sp_gt_choices(se, k)
+    many <- choices$many
+    cp <- choices$copy
     div(class = "sp-card sp-depths", id = "sp-depths",
       div(class = "sp-row", style = "margin-top:0;align-items:flex-end",
         div(class = "sp-h", style = "margin:0", "Sensor depths"),
@@ -397,8 +424,9 @@ simple_server <- function(input, output, session, std) {
       uiOutput("sp_d_msg"),
       div(class = "sp-row",
         actionButton("sp_d_add", "Add to changes", class = "sp-btn"),
-        if (length(many)) tags$details(class = "sp-many", tags$summary(sprintf("Apply to all sites with the same model and sensor count (%d)", length(many))),
-          checkboxGroupInput("sp_d_many", NULL, many, selected = many, inline = TRUE), actionButton("sp_d_many_go", "Add these sites to the changes", class = "sp-btn2")),
+        if (length(many)) tags$details(class = "sp-many", tags$summary(sprintf("Also apply to matching sites (%d)", length(many))),
+          p("The current site is included. Select other sites with the same active model and sensor count."),
+          checkboxGroupInput("sp_d_many", NULL, many, selected = character(), inline = TRUE), actionButton("sp_d_many_go", "Add current and selected sites", class = "sp-btn2")),
         if (nzchar(md)) actionButton("sp_d_save_tmpl", paste("Save as template for", md), class = "sp-btn2")),
       p(class = "sp-dim sp-small", "Depths change MAGT and ALT. Each action adds to the list of changes below: Save keeps them (Undo takes them back), and the next Read the data uses them.")) })
   for (i in seq_len(40)) local({ j <- i; output[[paste0("sp_d_m_", j)]] <- renderUI({ p0 <- dprob(); if (j > length(p0) || !nzchar(p0[j])) NULL else span(class = "sp-warn-t", p0[j]) }) })
@@ -408,13 +436,18 @@ simple_server <- function(input, output, session, std) {
   setz <- function(z) { x <- dsens(); z <- sp_gt_norm(if (is.numeric(z)) sp_gt_txt(z) else as.character(z)); for (i in seq_len(min(length(z), nrow(x)))) updateTextInput(session, paste0("sp_d_", i), value = z[i]) }
   dmsg <- reactiveVal(NULL); output$sp_d_msg <- renderUI({ m <- dmsg(); if (is.null(m)) NULL else p(class = "sp-warn-t", m) })
   observeEvent(input$sp_d_even, { a <- input$sp_d_first; b <- input$sp_d_step; req(is.finite(a), is.finite(b)); setz(sp_gt_even(a, b, nrow(dsens()))); dmsg(NULL) })
-  observeEvent(input$sp_d_copy, { k <- input$sp_d_copy; if (!nzchar(k %||% "")) return(); setz(sp_gt_site_sensors(sens(), k)$depth_m); dmsg(paste("Filled from", k, "; check them, then Add to changes.")) }, ignoreInit = TRUE)
+  observeEvent(input$sp_d_copy, { k <- input$sp_d_copy; if (!nzchar(k %||% "")) return(); if (!k %in% sp_gt_choices(sens(), dsite())$copy) return(dmsg("Choose a site with the same sensor count."))
+    setz(sp_gt_site_sensors(sens(), k)$depth_m); dmsg(paste("Filled from", k, "; check them, then Add to changes.")) }, ignoreInit = TRUE)
   observeEvent(input$sp_d_tmpl, { h <- dhit(); req(nrow(h) > 0); r <- sp_gt_parse_list(h$depths[1], nrow(dsens())); if (nzchar(r$error)) dmsg(paste("Template:", r$error)) else { setz(r$z); dmsg(NULL) } })
   observeEvent(input$sp_d_paste_go, { r <- sp_gt_parse_list(input$sp_d_paste, nrow(dsens())); if (nzchar(r$error)) dmsg(r$error) else { setz(r$z); dmsg(NULL) } })
   dok <- function() { p0 <- dprob(); if (any(nzchar(p0))) { dmsg(sprintf("Not added: %s.", paste(unique(p0[nzchar(p0)]), collapse = "; "))); FALSE } else TRUE }
   observeEvent(input$sp_d_add, { if (!dok()) return(); ed$propose(sp_gt_depth_ops(dsite(), dvals())); dmsg(NULL)
     showNotification(paste("Depths of", dsite(), "added to the changes below; Save to keep them."), type = "message") })
-  observeEvent(input$sp_d_many_go, { if (!dok()) return(); k <- unique(c(dsite(), input$sp_d_many)); ed$propose(sp_gt_depth_ops(k, dvals())); dmsg(NULL)
+  observeEvent(input$sp_d_many_go, { if (!dok()) return()
+    if (!length(input$sp_d_many)) return(dmsg("Select another site or use Add to changes for this site alone."))
+    if (any(!input$sp_d_many %in% sp_gt_same_model(sens(), dsite()))) return(dmsg("The matching sites changed. Review the selection."))
+    k <- unique(c(dsite(), input$sp_d_many))
+    ed$propose(sp_gt_depth_ops(k, dvals())); dmsg(NULL)
     showNotification(sprintf("Depths added for %d sites; Save to keep them.", length(k)), type = "message") })
   observeEvent(input$sp_d_save_tmpl, { if (!dok()) return(); ed$propose(data.table(type = "field", group = dmodel(), item = "template", to = paste(dvals(), collapse = ", ")))
     showNotification(paste("The template for", dmodel(), "is in the changes below; Save to keep it."), type = "message") })
@@ -518,7 +551,13 @@ simple_server <- function(input, output, session, std) {
 #           noted "set by hand" so a run keeps them
 sp_gt_apply <- function(pd, ops, who) {
   before <- list(); keep <- function(f) { fp <- file.path(pd, "config", f); if (is.null(before[[f]])) before[[f]] <<- if (file.exists(fp)) copy(read_cfg(fp)) else NA }
-  wr <- function(what, d, why) { f <- CONFIG_FILES[[what]]$file; fp <- cfg_path(pd, what); keep(f); backup_cfg(fp, d, who, why); fwrite_safe(d, fp) }
+  wr <- function(what, d, why) project_guarded(pd, function() {
+    f <- CONFIG_FILES[[what]]$file
+    fp <- cfg_path(pd, what)
+    keep(f)
+    backup_cfg(fp, d, who, why)
+    fwrite_safe(d, fp)
+  })
   site_row <- function(st, k) { i <- which(st$site == k); if (length(i)) return(list(st = st, i = i[1])); st <- rbind(st, sp_gt_blank(st, site = k)); list(st = st, i = nrow(st)) }
   for (j in seq_len(nrow(ops))) { q <- ops[j]
     if (q$type == "rename") {
@@ -548,9 +587,24 @@ sp_gt_apply <- function(pd, ops, who) {
       if (length(z) != nrow(o)) stop(q$group, " has ", nrow(o), " sensors; ", length(z), " depths were typed")
       se[o$.r, `:=`(depth_m = z, depth_source = SP_GT_HAND)]; se[, .r := NULL]
       wr("sensors", se, "depths (Simple view)") } }
+  # Compare every affected table before restoring any of them, including tables changed by a rename.
+  fingerprints <- function() vapply(names(before), function(f) file_md5(file.path(pd, "config", f)), "")
+  saved <- fingerprints()
   n <- nrow(ops)
   list(ok = TRUE, message = sprintf("Saved %d change%s. Read the data again (Import) to see %s in the results.", n, if (n > 1) "s" else "", if (n > 1) "them" else "it"),
-       undo = function() for (f in names(before)) { fp <- file.path(pd, "config", f); b <- before[[f]]
-         if (identical(b, NA)) { if (file.exists(fp)) { e <- read_cfg(fp)[0]; backup_cfg(fp, e, who, "undo (Simple view)"); fwrite_safe(e, fp) } }
-         else { backup_cfg(fp, b, who, "undo (Simple view)"); fwrite_safe(b, fp) } })
+       undo = function() project_guarded(pd, function() {
+         now <- fingerprints()
+         changed <- names(before)[is.na(saved) | is.na(now) | !nzchar(saved) | now != saved]
+         if (length(changed)) stop("Changes since your save in ", paste(changed, collapse = ", "), ". Review these tables before continuing.")
+         for (f in names(before)) {
+           fp <- file.path(pd, "config", f)
+           b <- before[[f]]
+           if (identical(b, NA)) {
+             if (!file.exists(fp)) next
+             b <- read_cfg(fp)[0]
+           }
+           backup_cfg(fp, b, who, "undo (Simple view)")
+           fwrite_safe(b, fp)
+         }
+       }))
 }

@@ -3,7 +3,9 @@
 #   Rscript core/tests/run_tests.R      (exit status 1 if anything fails)
 suppressMessages(library(data.table))
 CORE_DIR <- local({ a <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(a)) dirname(dirname(normalizePath(sub("^--file=", "", a[1])))) else "core" })
-for (.f in c("util", "convert", "audit", "config", "calibration", "table_rules", "metasheet", "import", "deployments")) source(file.path(CORE_DIR, paste0(.f, ".R")))
+for (.f in c("util", "convert", "audit", "cache", "manifest", "projects", "config", "calibration",
+             "table_rules", "metasheet", "import", "deployments"))
+  source(file.path(CORE_DIR, paste0(.f, ".R")))
 SERIAL_KEEP <- "alnum"; RES <- new.env(); RES$ok <- 0L; RES$fail <- character()
 check <- function(what, cond) { if (isTRUE(cond)) { RES$ok <- RES$ok + 1L; cat("  ok   ", what, "\n") } else { RES$fail <- c(RES$fail, what); cat("  FAIL ", what, "\n") } }
 t <- function(x) as.POSIXct(x, tz = "UTC")
@@ -12,6 +14,42 @@ t <- function(x) as.POSIXct(x, tz = "UTC")
 show_child_output <- function(files) for (f in files[file.exists(files)]) { x <- readLines(f, warn = FALSE)
   if (length(x)) cat("    ", basename(f), ":\n", paste0("      ", utils::tail(x, 15), "\n"), sep = "") }
 
+# A project linked into a synthetic raw folder must refuse edits before creating even a history file.
+local({
+  source(file.path(CORE_DIR, "rename.R"), local = TRUE)
+  source(file.path(CORE_DIR, "metasheet_ui.R"), local = TRUE)
+  source(file.path(dirname(CORE_DIR), "GS", "pages", "fct_gpr_flow.R"), local = TRUE)
+  folder <- tempfile("boundary")
+  project <- file.path(folder, "project")
+  raw <- file.path(folder, "input")
+  dir.create(project, recursive = TRUE)
+  dir.create(raw)
+  if (file.symlink(raw, file.path(project, "config"))) {
+    previous <- get0("CFG", envir = globalenv())
+    assign("CFG", list(project_dir = project, raw_dirs = raw), envir = globalenv())
+    on.exit(if (is.null(previous)) rm(CFG, envir = globalenv()) else assign("CFG", previous, envir = globalenv()))
+    calls <- list(
+      quote(rename_apply(project, data.table())),
+      quote(rename_undo(project, list())),
+      quote(dep_accept_dates(project, data.table())),
+      quote(dep_split(project, "0001", "2026-12-01")),
+      quote(meta_write_spec(data.table(), project)),
+      quote(meta_ensure_file(project, data.table(field = "serial"))),
+      quote(apply_config_import(list(), project)),
+      quote(write_cfg(data.table(), project, "surveys", who = "app")),
+      quote(gpr_flow_save(project, "A", list(), 0.1)),
+      quote(gpr_marker_add(project, "A", 1)),
+      quote(gpr_marker_drop_last(project, "A")),
+      quote(gpr_pick_add(project, data.table())),
+      quote(gpr_pick_drop_last(project, "A"))
+    )
+    for (expr in calls) {
+      refusal <- tryCatch(eval(expr), error = identity)
+      check(paste("Refuses a linked raw folder in", expr[[1]]),
+            inherits(refusal, "ovid_project_check") && !length(list.files(raw, all.files = TRUE, no.. = TRUE)))
+    }
+  }
+})
 cat("deployment sheet: cleaning\n")
 ex <- fread(file.path(CORE_DIR, "templates", "metadata_example.csv"), colClasses = "character", na.strings = NULL)
 map <- meta_guess(names(ex), meta_defaults(DEPLOY_FIELDS)); x <- copy(ex); setnames(x, map)
@@ -103,12 +141,32 @@ local({ pd <- tempfile("ms"); dir.create(file.path(pd, "config"), recursive = TR
          file.path(pd, "config", "deployment_sheet.csv"))
   dep <- function(r) data.table(serial = r$serial, site = dep_where(r), start = dep_day(r$.from), notes = r$notes)
   CONFIG_FOLDS <<- list(list(from = "metadata.csv", into = "deployment_sheet.csv", fold = meta_fold(fields, dep))); on.exit(rm(CONFIG_FOLDS, envir = globalenv()))
-  AUDIT$problems <- list(); done <- config_migrate(pd, "test"); sh <- read_cfg(file.path(pd, "config", "deployment_sheet.csv"))
+  if (.Platform$OS.type == "unix") {
+    linked <- tempfile("legacy")
+    dir.create(linked)
+    if (file.symlink(file.path(pd, "config"), file.path(linked, "config"))) {
+      refusal <- tryCatch(config_migrate_guarded(linked, "test", pd), error = identity)
+      check("Legacy migration refuses a linked raw folder without writing a marker",
+            inherits(refusal, "ovid_project_check") && !file.exists(file.path(pd, "config", CFG_MIGRATED)))
+    }
+  }
+  AUDIT$problems <- list()
+  done <- config_migrate_guarded(pd, "test")
+  sh <- read_cfg(file.path(pd, "config", "deployment_sheet.csv"))
   check("the logger list moves into the deployment sheet once: one row per logger, its own columns kept, the old file left in place",
         identical(done, "metadata.csv") && nrow(sh) == 4 && sh[serial == "111", site] == "Own site" && sh[serial == "444", depth] == "2 m" && file.exists(file.path(pd, "config", "metadata.csv")))
   check("where both gave a value and they differ, the logger list's (typed) is kept and the difference listed",
         any(grepl("111: the deployment sheet gave site 'Plot'", vapply(AUDIT$problems, function(x) x$problem, ""))))
   check("a second read moves nothing again (config/migrated.json)", !length(config_migrate(pd, "test")) && nrow(read_cfg(file.path(pd, "config", "deployment_sheet.csv"))) == 4)
+  source(file.path(CORE_DIR, "metasheet_ui.R"), local = TRUE)
+  alias <- tempfile("alias")
+  dir.create(file.path(alias, "config"), recursive = TRUE)
+  fwrite(data.table(`Serial number` = "111"), dep_sheet_path(alias))
+  meta_ensure_file(alias, data.table(field = "serial"))
+  check("An alias-only change to a sheet heading is saved", identical(names(read_cfg(dep_sheet_path(alias))), "serial"))
+  project_guarded <- function(...) stop("a complete sheet should not request a write lock")
+  check("Reading a complete sheet needs no project lock",
+        meta_ensure_file(pd, data.table(field = "serial")))
   ms <- meta_sheet(pd, fields, deploy = dep)
   check("the sheet as the app reads it: From gives the start, the optional columns come along, only the serial is needed",
         format(ms[serial == "111", start]) == "2020-05-01" && ms[serial == "222", notes] == "checked" && ms[serial == "444", depth] == "2 m" && "333" %in% ms$serial)
@@ -213,6 +271,21 @@ local({ for (.f in c("cache", "manifest")) source(file.path(CORE_DIR, paste0(.f,
         grepl("some-other-computer", far) && grepl("cannot tell", far) && grepl("cannot tell", blank) && dir.exists(file.path(pd3, PROJECT_LOCK)))
   unlink(file.path(pd3, PROJECT_LOCK), recursive = TRUE)
   cfg <- list(project_dir = pd3, raw_dirs = { r <- file.path(base, "raw"); dir.create(r); r })
+  check("Linux boot ticks are compared only with boot ticks",
+        !pid_reused("ticks-100", "ticks-100") && pid_reused("ticks-100", "ticks-101") &&
+          !pid_reused("1000", "ticks-101") && !pid_reused("unknown", "101"))
+  local({
+    saved_write <- journal_write
+    journal_write <- function(pd, run, phase, ...) {
+      if (identical(phase, "committed")) stop("simulated full disk")
+      saved_write(pd, run, phase, ...)
+    }
+    environment(run_project) <- environment()
+    failure <- tryCatch(run_project(cfg, function() NULL), error = identity)
+    check("A failed final journal write releases the lock",
+          inherits(failure, "error") && conditionMessage(failure) == "simulated full disk" &&
+            !dir.exists(file.path(pd3, PROJECT_LOCK)))
+  })
   inside <- logical()
   run_project(cfg, function() inside[["ok"]] <<- lock_owned(structure(file.path(pd3, PROJECT_LOCK), token = lock_read(file.path(pd3, PROJECT_LOCK))$get("token"))))
   e <- tryCatch(run_project(cfg, function() stop("broke")), error = function(e) "error")
@@ -227,8 +300,11 @@ local({ for (.f in c("cache", "manifest")) source(file.path(CORE_DIR, paste0(.f,
   rs <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
   child <- file.path(base, "child.R")                 # one run: changes A.csv, adds B.csv and a cache file, then finishes
   writeLines(c("a <- commandArgs(TRUE); suppressMessages(library(data.table)); APP_NAME <- 'Ovid Core // TEST'; say <- function(...) invisible()",
-               "Sys.setenv(OVID_TEST_KILL_AT = a[4], OVID_TEST_KILL_MARK = a[5])",
                "for (f in c('util', 'audit', 'cache', 'manifest')) source(file.path(a[1], paste0(f, '.R')))",
+               "run_checkpoint <- function(name) if (identical(name, a[4])) {",
+               "  writeLines(name, a[5])",
+               "  tools::pskill(Sys.getpid(), if (is.na(tools::SIGKILL)) tools::SIGTERM else tools::SIGKILL)",
+               "}",
                "if (identical(a[6], 'recover')) { output_recover(a[2], list(raw_dirs = a[3])); quit(save = 'no') }",
                "run_project(list(project_dir = a[2], raw_dirs = a[3]), function() { o <- file.path(a[2], 'output', 'stations'); dir.create(o, recursive = TRUE, showWarnings = FALSE); dir.create(file.path(a[2], 'cache'), showWarnings = FALSE)",
                "  writeLines('new A', file.path(o, 'A.csv')); writeLines('new B', file.path(o, 'B.csv')); writeLines('new', file.path(a[2], 'cache', 'run.rds'))",

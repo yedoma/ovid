@@ -11,8 +11,8 @@
   output$fa_dl <- ovid_download("GS", "file audit", "csv", function(file) {
     f <- file.path(path.expand(CFG$project_dir), "output", "audit", "file_audit.csv"); if (!file.exists(f)) stop("Scan the archive first"); file.copy(f, file) })
   cat_s <- reactiveVal(load_catalogue())
-  ELEV(load_configs(CFG)$elevations)
-  qc <- reactiveVal(load_configs(CFG)$qc)
+  ELEV(read_configs(CFG)$elevations)
+  qc <- reactiveVal(read_configs(CFG)$qc)
   # The profile the catalogue reports: the one a survey (s), or most of the catalogue, was scanned with; before any scan, the
   # one picked on Settings (R/qc.R run_profiles). Call it inside reactive code (it reads cat_s and qc).
   cat_profile <- function(s = NULL) { p <- stack_blank(if (is.null(s)) cat_s()$qc_profile else s$qc_profile); p <- p[nzchar(p)]

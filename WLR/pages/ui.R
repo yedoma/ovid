@@ -29,6 +29,7 @@ std_pages <- function(sources = TRUE) list(
     ovid_tool("Home", icon = "house",
       h2("Water level hub"), p(class = "lede", "Every HOBO and Solinst download in one place: stitched by serial across years, split into deployments from the metadata workbook, compensated with the barologger of each site's group, turned into metres of water above the sensor and water elevations, and checked. Raw files are never changed."),
       uiOutput("stats"),
+      uiOutput("home_single_time"),
       h4("Deployments"), p(class = "dim", "Click a row to open it in Plot and explore."), DTOutput("home_dep"),
       h4("What each logger covers"),
       div(class = "scrollbox", plotOutput("timeline", height = "auto")),
@@ -248,6 +249,7 @@ std_pages <- function(sources = TRUE) list(
       page_head("Raw files", "Every file found, what it is and whether it is used. HOBO data come from the HOBOware CSV export (the .hobo file is matched to it); Solinst data from the .xle (its CSV export is matched as a check)."),
       tabsetPanel(
         tabPanel("All files", div(class = "btnrow", radioButtons("rf_show", NULL, inline = TRUE, c("All" = "all", "Used" = "used", "Not used" = "unused", "Barologgers" = "baro"))),
+                 uiOutput("rf_single_time"),
                  DTOutput("rf_tbl"),
                  div(class = "panel-x editor-only", h3("Sort the selected files"), fluidRow(
                    column(3, textInput("rf_serial", "Serial (for Set serial)", width = "100%")),

@@ -73,7 +73,10 @@ REF_JS <- ""                                                   # the Standard vi
 REF_CSS <- paste(readLines(file.path(CORE_DIR, "www", "reference.css"), encoding = "UTF-8"), collapse = "\n")
 
 # go: list(regex = list(go = page, tab = tab)): where a topic is set in the app, by its title.
-reference_server <- function(input, output, session, app, go = list(), docs = file.path(get0("APP_DIR", ifnotfound = getwd()), "docs")) {
+# An app can offer extra examples for its own topics without replacing the shared Workbench links.
+reference_server <- function(input, output, session, app, go = list(),
+                             docs = file.path(get0("APP_DIR", ifnotfound = getwd()), "docs"),
+                             example_ui = NULL) {
   md <- file.path(docs, paste0(app, "_reference_guide.md")); pdf <- file.path(docs, paste0(app, "_reference_guide.pdf"))
   topics <- ref_topics(md); rv <- ref_reasonable(md); cur <- reactiveVal(if (!is.null(topics) && nrow(topics)) topics$id[1] else NULL)
   plain <- function(x) tolower(gsub("[`*|#<>]", " ", x))
@@ -94,6 +97,7 @@ reference_server <- function(input, output, session, app, go = list(), docs = fi
       if (!is.null(rr) && nrow(rr)) tagList(h4("Reasonable values"), tags$table(class = "table d-num", tags$thead(tags$tr(tags$th("Parameter"), tags$th("Typical range"), tags$th("What to expect"))),
         tags$tbody(lapply(seq_len(min(nrow(rr), 8)), function(i) tags$tr(tags$td(gsub("[`*]", "", rr$parameter[i])), tags$td(rr$range[i]), tags$td(rr$expect[i])))))),
       div(class = "ref-acts",
+        if (is.function(example_ui)) example_ui(t$title),
         if (!is.null(g)) tags$a(class = "btn btn-default btn-sm", href = "#", `data-wb-open` = as.character(jsonlite::toJSON(g, auto_unbox = TRUE)), `data-ovid-go` = if (is.null(g$tab)) g$go,
                                title = "Settings and tables that change it", "Where it is set"),
         if (!is.null(var)) tags$a(class = "btn btn-default btn-sm", href = paste0("?ui=workbench&p=", utils::URLencode(var, reserved = TRUE)), title = "Open the Workbench with this value charted", "Show on my data"),

@@ -5,6 +5,38 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (table saves and scrolling, 2026-12-16)**
+
+- A refused save keeps edits pending. The editor reports failure and skips new undo entries and column matches. Remembered matches use the project lock and input checks.
+- GS and RS long tables now draw at the height used for scrolling in Shiny.
+- **Output changes:** None for successful saves or calculations.
+
+**Added (Reference examples, 2026-12-16)**
+
+- Apps can provide a topic-specific example alongside the usual Workbench links.
+- **Output changes:** None.
+
+**Fixed (metadata, 2026-12-16)**
+
+- Editor reloads, setup checks and exports check the destination before moving older tables. Complete metadata sheets open without taking a write lock.
+- **Output changes:** Recognised heading aliases are saved under their field names even when all columns are present.
+
+**Fixed (run recovery, 2026-12-16)**
+
+- Linux checks process age using boot ticks. Final journal errors release the project lock.
+- Crash injection now lives in test children only.
+- **Output changes:** None. An interrupted run still uses its recovery journal.
+
+**Fixed (project table writes, 2026-12-16)**
+
+- Checked project edits before writing through linked folders. GS reads missing settings as defaults when browsing.
+- **Output changes:** None for ordinary projects. An unsafe destination stops the edit before writing.
+
+**Fixed (CR10X Match, 2026-12-16)**
+
+- CS saves pending edits under the existing project lock. A failed or conflicting save stops matching.
+- **Output changes:** Matching now uses the edited table. Existing outputs are unchanged until matching runs again.
+
 **Fixed (2026-11-12, found by the first GitHub run on Linux).** Delete outputs now knows each folder by its creation time as well
 as its inode: on Linux a folder made just after another was removed can get the same inode, so a folder replaced while the
 Delete dialog was open was not noticed. Where a file system keeps no creation time, the time of the last change stands in.

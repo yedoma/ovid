@@ -157,7 +157,8 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
   pkey <- function() live_path(isolate(path()))
   load_disk <- function(restore = TRUE) { p <- isolate(path())
     if (length(p) == 1 && exists("config_migrate", mode = "function") && basename(p) %in% vapply(config_folds(), function(f) f$into, "") && basename(dirname(p)) == "config")
-      config_migrate(dirname(dirname(p)), "editor")                    # an older table that folds into this one moves in first (core config.R)
+      tryCatch(config_migrate_guarded(dirname(dirname(p)), "editor"),
+               error = function(e) showNotification(conditionMessage(e), type = "error"))
     data(if (file.exists(p)) edit_read(p) else NULL)
     loaded(file_stamp(p)); dirty(FALSE); undo(list())
     pe <- if (restore && nzchar(pkey())) OVID_PENDING[[pkey()]] else NULL                 # unsaved edits from the other view, on this version
@@ -221,7 +222,7 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
     div(class = "edit-checks", style = "margin-top:8px", tags$b(sprintf("%d thing(s) to look at in this table", nrow(x))),
         tags$ul(style = "margin:4px 0 0 0", lapply(seq_len(min(nrow(x), 12)), function(i) tags$li(class = if (x$level[i] == "error") "text-danger" else "text-warning",
           sprintf("Row %d, %s: %s", x$row[i], x$column[i], x$problem[i])))), if (nrow(x) > 12) p(class = "dim", "and ", nrow(x) - 12, " more.")) })
-  write_now <- function(d, quiet) {
+  write_now <- function(d, quiet, held_lock = NULL) {
     p <- isolate(path()); was_dirty <- isolate(dirty())
     d <- d[rowSums(d != "") > 0, , drop = FALSE]
     dw <- yesno_as(d, basename(p), shown = FALSE)                                # Yes/No cells are written TRUE/FALSE
@@ -229,21 +230,38 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
       # safe: the save itself goes on; only the history copy is missed
       try(backup_cfg(p, dw, edit_user(session)), silent = TRUE)
       fwrite_safe(dw, p) }
-    ok <- tryCatch({ if (basename(dirname(p)) == "config") project_guarded(pd, wr) else wr(); TRUE },   # a project's table (<project>/config/): checked and locked as a run is
+    ok <- tryCatch({
+      if (basename(dirname(p)) == "config") {
+        project_guarded(pd, wr, held_lock = held_lock)
+      } else if (is.null(held_lock)) {
+        wr()
+      } else {
+        stop("An existing project lock can only save a project table.")
+      }
+      TRUE
+    },
       error = function(e) { showNotification(paste0("Not saved: ", conditionMessage(e), " Your edits are still here."), type = "error", duration = NULL); FALSE })
     if (!ok) return(invisible(FALSE))                                              # the edits stay unsaved (dirty), on screen
     data(d); dirty(FALSE); loaded(file_stamp(p)); undo(list()); live_touch()
     if (was_dirty) on_change()
     if (!quiet) showNotification("Saved. Run the pipeline to apply.", type = "message")
+    invisible(TRUE)
   }
-  save <- function(quiet = FALSE) {
+  save <- function(quiet = FALSE, held_lock = NULL) {
     if (ro()) return(invisible())                         # viewer mode never writes
     d <- isolate(data()); if (is.null(d)) return(invisible())
     if (!identical(file_stamp(isolate(path())), isolate(loaded()))) {     # saved elsewhere since this copy was read
       if (isolate(dirty())) conflict() else load_disk()
       return(invisible())
     }
-    write_now(d, quiet)
+    write_now(d, quiet, held_lock)
+  }
+  save_change <- function(before, remember = TRUE) {
+    dirty(TRUE)
+    ok <- isTRUE(save(quiet = TRUE))
+    bump()
+    if (ok && remember) keep_undo(before)
+    ok
   }
   observeEvent(input$save, if (!ro_hand()) save())
   if (exists("table_import_server", mode = "function"))         # Paste and Import (core/metasheet_ui.R): rows added, or the table replaced
@@ -253,7 +271,7 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
       put = function(new, mode, s) { if (ro_hand() || !fresh()) return(FALSE); d <- isolate(data()); if (is.null(d)) return(FALSE)
         new <- as.data.frame(ensure_cols(as.data.table(new), names(d))[, names(d), with = FALSE], stringsAsFactors = FALSE)
         new <- new[rowSums(new != "") > 0, , drop = FALSE]
-        data(if (identical(mode, "replace")) new else rbind(d, new)); dirty(TRUE); save(quiet = TRUE); bump(); TRUE },
+        data(if (identical(mode, "replace")) new else rbind(d, new)); save_change(d) },
       modes = c("add", "replace"), new_cols = FALSE,
       existing = function() { d <- data(); if (is.null(d)) NULL else as.data.table(d) },
       memory = { cfg <- function() { p <- tryCatch(path(), error = function(e) NULL); if (length(p) == 1 && !is.na(p) && basename(dirname(p)) == "config") p else NULL }      # a table kept in <project>/config: its matches are remembered for the project
@@ -265,7 +283,7 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
   # A change saved at once (mutate, replace, append: a Workbench action) can be taken back: the version before goes to
   # session$userData$ovid_undo, which the Workbench's Undo bar uses (wb_undo_offer, workbench.R; plot standards A11).
   keep_undo <- function(before) { p <- isolate(path()); session$userData$ovid_undo <- list(at = Sys.time(), file = basename(p), fn = function() {
-    if (ro() || !identical(isolate(path()), p)) return(FALSE); data(before); dirty(TRUE); save(quiet = TRUE); bump(); TRUE }) }
+    if (ro() || !identical(isolate(path()), p)) return(FALSE); data(before); save_change(NULL, remember = FALSE) }) }
   list(data = data, save = save, dirty = dirty, path = path, fresh = fresh, selected = reactive(input$tbl_rows_selected),
        hand_ok = function() !isolate(ro_hand()),
        discard = function() if (isolate(dirty())) { dirty(FALSE); load_disk(restore = FALSE) },        # unsaved edits dropped: the saved table again
@@ -273,14 +291,14 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
        mutate = function(fn) {                              # fn(saved table) -> new table, saved at once
          if (ro() || !fresh()) return(FALSE)
          d <- isolate(data()); if (is.null(d)) return(FALSE)
-         data(as.data.frame(fn(d), stringsAsFactors = FALSE)); dirty(TRUE); save(quiet = TRUE); bump(); keep_undo(d); TRUE
+         data(as.data.frame(fn(d), stringsAsFactors = FALSE)); save_change(d)
        },
        replace = function(d) {                              # a whole new table worked out from data(): refused when the
          if (ro()) return(FALSE)                            # saved version changed since data() was read
          if (!identical(file_stamp(isolate(path())), isolate(loaded()))) {
            if (isolate(dirty())) conflict() else { load_disk(); showNotification(paste(basename(isolate(path())), "was saved elsewhere and has been read again: make the change once more."), type = "warning", duration = 8) }
            return(FALSE) }
-         before <- isolate(data()); data(as.data.frame(d, stringsAsFactors = FALSE)); dirty(TRUE); save(quiet = TRUE); bump(); keep_undo(before); TRUE
+         before <- isolate(data()); data(as.data.frame(d, stringsAsFactors = FALSE)); save_change(before)
        },
        set_selected = function(col, value) {
          d <- isolate(data()); s <- isolate(input$tbl_rows_selected)
@@ -292,7 +310,7 @@ ovid_edit_server <- function(id, path, reload, locked = character(), on_change =
          d <- isolate(data()); if (is.null(d)) return(FALSE)
          rows <- as.data.frame(rows, stringsAsFactors = FALSE)
          for (v in setdiff(names(d), names(rows))) rows[[v]] <- ""
-         data(rbind(d, rows[names(d)])); dirty(TRUE); save(quiet = TRUE); bump(); keep_undo(d); TRUE
+         data(rbind(d, rows[names(d)])); save_change(d)
        })
 })
 

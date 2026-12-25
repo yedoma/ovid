@@ -380,7 +380,19 @@ import_programs <- function(cfg, paths, names = basename(paths)) project_mutate(
 })
 program_report_checked <- function(cfg) project_mutate(cfg, function() program_report(cfg))
 # CR10X page Match: before() (the page saves its pending table edits) runs inside the same checks and lock as the matching.
-cr10x_automatch_checked <- function(cfg, ..., before = NULL) project_mutate(cfg, function() { if (is.function(before)) before(); cr10x_automatch(cfg, ...) })
+cr10x_automatch_checked <- function(cfg, ..., before = NULL) {
+  project_mutate(cfg, function(lk) {
+    if (is.function(before) && !isTRUE(before(lk))) {
+      stop("The CR10X table was not saved. Resolve the pending edits before matching.")
+    }
+    cr10x_automatch(cfg, ...)
+  }, pass_lock = TRUE)
+}
+
+cr10x_save_pending <- function(editor, lk) {
+  if (!isTRUE(editor$dirty())) return(TRUE)
+  editor$save(quiet = TRUE, held_lock = lk)
+}
 
 # copy program files from a folder (or uploads) into config/programs; Edlog ones also go to config/fsl for the CR10X page
 add_programs <- function(cfg, paths, names = basename(paths)) {

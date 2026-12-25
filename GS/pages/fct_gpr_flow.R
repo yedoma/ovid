@@ -18,13 +18,14 @@ gpr_flow_history <- function(project, line) { p <- gpr_flow_path(project, line);
 
 # Save the flow as the line's next version: steps (a list with GPR_FLOW_KEYS), the velocities and thaw depth used for depth,
 # and the preset it started from. Returns the version number.
-gpr_flow_save <- function(project, line, steps, velocity, v_top = velocity, thaw_m = 0, preset = "", time = Sys.time()) {
+gpr_flow_save <- function(project, line, steps, velocity, v_top = velocity, thaw_m = 0, preset = "", time = Sys.time())
+  project_guarded(project, function() {
   h <- gpr_flow_history(project, line); v <- length(h) + 1L
   h[[v]] <- list(version = v, saved = format(time, "%Y-%m-%d %H:%M"), preset = preset, steps = steps[intersect(GPR_FLOW_KEYS, names(steps))],
                  velocity_m_ns = velocity, v_top_m_ns = v_top, thaw_m = thaw_m)
   p <- gpr_flow_path(project, line); dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE)
   jsonlite::write_json(list(line = line, versions = h), p, auto_unbox = TRUE, pretty = TRUE, digits = NA); v
-}
+})
 
 # The saved flow of a line (the latest, or the version asked for), or NULL.
 gpr_flow_load <- function(project, line, version = NULL) { h <- gpr_flow_history(project, line); if (!length(h)) return(NULL)
@@ -81,12 +82,15 @@ gpr_flow_caption <- function(line, flow, applied) paste0(line, " · ", if (is.nu
 gpr_markers_read <- function(project, line = NULL) { p <- file.path(gpr_cfg_dir(project), "gpr_markers.csv")
   x <- if (file.exists(p)) ensure_cols(fread(file = p, colClasses = "character"), GPR_MARKER_COLS) else empty_cfg(GPR_MARKER_COLS)
   if (!is.null(line)) { ln <- line; x <- x[x$line == ln] }; x[, trace := suppressWarnings(as.integer(trace))][] }
-gpr_marker_add <- function(project, line, trace, note = "", time = Sys.time()) {
+gpr_marker_add <- function(project, line, trace, note = "", time = Sys.time()) project_guarded(project, function() {
   p <- file.path(gpr_cfg_dir(project), "gpr_markers.csv"); x <- gpr_markers_read(project)[, trace := as.character(trace)]
   x <- rbind(x, data.table(line = line, trace = as.character(as.integer(trace)), note = trimws(note), added = format(time, "%Y-%m-%d %H:%M")))
-  dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE); fwrite_safe(x, p); invisible(x) }
-gpr_marker_drop_last <- function(project, line) { p <- file.path(gpr_cfg_dir(project), "gpr_markers.csv"); x <- gpr_markers_read(project); i <- which(x$line == line)
-  if (length(i)) { x <- x[-max(i)][, trace := as.character(trace)]; fwrite_safe(x, p) }; invisible(x) }
+  dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE); fwrite_safe(x, p); invisible(x) })
+gpr_marker_drop_last <- function(project, line) project_guarded(project, function() {
+  p <- file.path(gpr_cfg_dir(project), "gpr_markers.csv")
+  x <- gpr_markers_read(project)
+  i <- which(x$line == line)
+  if (length(i)) { x <- x[-max(i)][, trace := as.character(trace)]; fwrite_safe(x, p) }; invisible(x) })
 
 # The two-way time (ns, from time zero) of a depth: the inverse of gpr_depth().
 gpr_twt <- function(depth_m, v, thaw_m = 0, v_top = v) {
@@ -106,10 +110,19 @@ gpr_picks_path <- function(project) file.path(gpr_cfg_dir(project), "gpr_picks.c
 gpr_picks_read <- function(project, line = NULL) { p <- gpr_picks_path(project)
   x <- if (file.exists(p)) ensure_cols(fread(file = p, colClasses = "character"), GPR_PICK_COLS) else empty_cfg(GPR_PICK_COLS)
   if (!is.null(line)) { ln <- line; x <- x[x$line == ln] }; x[] }
-gpr_pick_add <- function(project, row) { p <- gpr_picks_path(project); x <- gpr_picks_read(project)
-  x <- rbind(x, row[, lapply(.SD, as.character)], fill = TRUE); dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE); fwrite_safe(x, p); invisible(x) }
-gpr_pick_drop_last <- function(project, line) { p <- gpr_picks_path(project); x <- gpr_picks_read(project); i <- which(x$line == line)
-  if (length(i)) { x <- x[-max(i)]; fwrite_safe(x, p) }; invisible(x) }
+gpr_pick_add <- function(project, row) project_guarded(project, function() {
+  p <- gpr_picks_path(project)
+  x <- gpr_picks_read(project)
+  x <- rbind(x, row[, lapply(.SD, as.character)], fill = TRUE)
+  dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE)
+  fwrite_safe(x, p)
+  invisible(x)
+})
+gpr_pick_drop_last <- function(project, line) project_guarded(project, function() {
+  p <- gpr_picks_path(project)
+  x <- gpr_picks_read(project)
+  i <- which(x$line == line)
+  if (length(i)) { x <- x[-max(i)]; fwrite_safe(x, p) }; invisible(x) })
 
 # The year of a line, from its first GPS fix ("" without GPS).
 gpr_line_year <- function(cor) if (is.null(cor) || !nrow(cor) || all(is.na(cor$datetime))) "" else format(min(cor$datetime, na.rm = TRUE), "%Y")

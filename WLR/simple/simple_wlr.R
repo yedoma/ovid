@@ -334,7 +334,12 @@ sp_wlr_sheet <- function(pd) { p <- dep_sheet_path(pd); sp_wlr_chr(if (file.exis
 sp_wlr_apply <- function(pd, ops, who, view, o = NULL) {
   p <- dep_sheet_path(pd); before <- list()
   keep <- function(f) { fp <- file.path(pd, "config", f); if (is.null(before[[f]])) before[[f]] <<- if (file.exists(fp)) copy(read_cfg(fp)) else NA }
-  wr <- function(d, what) { keep(DEPLOY_SHEET); dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE); backup_cfg(p, d, who, what); fwrite_safe(d, p) }
+  wr <- function(d, what) project_guarded(pd, function() {
+    keep(DEPLOY_SHEET)
+    dir.create(dirname(p), showWarnings = FALSE, recursive = TRUE)
+    backup_cfg(p, d, who, what)
+    fwrite_safe(d, p)
+  })
   deps <- if (!is.null(o) && nrow(o$summary)) o$summary else data.table(serial = character(), site = character(), start = character(), end = character())
   day <- function(x) substr(as.character(x), 1, 10)
   # rows for the loggers at a site named only by the field sheet or the files (no sheet row yet), so the sheet can carry it
@@ -367,8 +372,17 @@ sp_wlr_apply <- function(pd, ops, who, view, o = NULL) {
     view <- simple_ops_preview(view, ops[i]) }
   n <- nrow(ops)
   list(ok = TRUE, message = sprintf("Saved %d change%s. Read the data again (Import) to see %s in the results.", n, if (n > 1) "s" else "", if (n > 1) "them" else "it"),
-       undo = function() for (f in names(before)) { fp <- file.path(pd, "config", f); b <- before[[f]]
-         if (identical(b, NA)) { if (file.exists(fp)) { e <- read_cfg(fp)[0]; backup_cfg(fp, e, who, "undo (Simple view)"); fwrite_safe(e, fp) } }
-         else { backup_cfg(fp, b, who, "undo (Simple view)"); fwrite_safe(b, fp) } })
+       undo = function() project_guarded(pd, function() {
+         for (f in names(before)) {
+           fp <- file.path(pd, "config", f)
+           b <- before[[f]]
+           if (identical(b, NA)) {
+             if (!file.exists(fp)) next
+             b <- read_cfg(fp)[0]
+           }
+           backup_cfg(fp, b, who, "undo (Simple view)")
+           fwrite_safe(b, fp)
+         }
+       }))
 }
 

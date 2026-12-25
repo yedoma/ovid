@@ -12,6 +12,21 @@
   output$meta_check <- renderUI({ f <- find_metadata_file(input$metadata_dir %||% "")
     if (is.na(f)) div(class = "check", style = "opacity:.8", icon("circle-info"), " No workbook here. That is fine: loggers are processed under their serials, and the logger list (Loggers and metadata) can name them and give sites.")
     else div(class = "check good", icon("check"), " ", basename(f)) })
+  single_time_notice <- reactive({
+    affected <- single_time_files(outs()$files)
+    if (!length(affected)) return(NULL)
+    div(
+      class = "check bad", role = "alert",
+      tags$strong("Multiple readings share one timestamp."),
+      " WLR keeps at most one reading per logger at that time. Check the logging interval and the file audit.",
+      tags$details(
+        tags$summary(sprintf("Affected files (%d)", length(affected))),
+        tags$ul(lapply(affected, tags$li))
+      )
+    )
+  })
+  output$home_single_time <- renderUI(single_time_notice())
+  output$rf_single_time <- renderUI(single_time_notice())
   output$stats <- renderUI({ o <- outs()
     if (is.null(o)) return(div(class = "panel-x", h3("Get started"),
       step(1, "Point the app at your data", p(class = "dim", if (embedded) "Under Import data: " else "On 1 Project: ", "the data folder (with year folders and baro/<year>), the metadata folder, the dGPS folder, and a project folder for the results.")),

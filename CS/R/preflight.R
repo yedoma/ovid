@@ -4,8 +4,11 @@
 # Returns one row per finding: level is "error" (the run would ignore or misapply something) or "warning"
 # (worth a look). No finding = safe to run. Nothing is changed.
 preflight <- function(cfg = CFG) {
-  pdir <- path.expand(trim(cfg$project_dir)); cdir <- file.path(pdir, "config"); config_migrate(pdir, "preflight")   # older tables moved in once (core config.R)
+  pdir <- path.expand(trim(cfg$project_dir)); cdir <- file.path(pdir, "config")
   chk <- check_collector(c("level", "table", "row", "problem", "fix")); add <- chk$add
+  tryCatch(config_migrate_guarded(pdir, "preflight", cfg$raw_dirs),
+           error = function(e) add("error", "config", "", conditionMessage(e),
+                                  "Check project folders and close other runs."))
   rd <- function(f) { p <- file.path(cdir, f); if (!file.exists(p)) return(NULL); tryCatch(read_cfg(p), error = function(e) { add("error", f, "", paste("the table cannot be read:", conditionMessage(e)), "Open it in a spreadsheet and fix it, or go back to an earlier version on the History page."); NULL }) }
   bad_rx <- bad_regex; numbad <- bad_number; datebad <- function(x) bad_date(x, parse_time)
   span <- function(s, e) { a <- parse_time(s); b <- parse_time(e); b <- fifelse(!is.na(b) & nchar(e) <= 10, b + 86399, b)

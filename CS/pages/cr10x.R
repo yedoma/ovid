@@ -20,7 +20,11 @@
     if (!nzchar(fd)) fd <- fsl_dir()
     save_settings(cfg)
     res <- withProgress(message = "Matching FSLs", value = 0, safely(                # the pending edits are saved inside the checked, locked matching
-      cr10x_automatch_checked(cfg, fd, isTRUE(input$cx_setid), function(i, n) setProgress(i / n, detail = paste(i, "of", n, "files")), before = function() m_cx$save(quiet = TRUE)),
+      cr10x_automatch_checked(
+        cfg, fd, isTRUE(input$cx_setid),
+        function(i, n) setProgress(i / n, detail = paste(i, "of", n, "files")),
+        before = function(lk) cr10x_save_pending(m_cx, lk)
+      ),
       "Matching stopped"))
     if (is.null(res)) return()
     rv$cx_info <- res[c("fsl_found", "fsl_blank", "fsl_copies")]

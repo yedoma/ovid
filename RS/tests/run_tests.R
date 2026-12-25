@@ -717,6 +717,17 @@ local({
         "Corrected positions counts flights only, as its denominator does (a corrected photo set gave 1 of 0 flights)")
   check(identical(app$sp_rs_generic(c("100MEDIA", "DCIM", "Camera", "Photos", "Backup", "Scotty", "GooseLake")), c(TRUE, TRUE, TRUE, TRUE, TRUE, FALSE, FALSE)),
         "a camera's, a card's or a backup's folder is not offered as a site (the list is in R/config.R)")
+  scanned <- data.table(display_name = "Old name", project = "P", notes = "old", exclude_from_archive = "")
+  saved <- copy(scanned)[, `:=`(display_name = "", notes = "updated", exclude_from_archive = "TRUE")]
+  check(identical(app$sp_rs_form(scanned, saved), list(display_name = "", project = "P", notes = "updated", exclude_from_archive = "yes")) &&
+        identical(app$sp_rs_form(scanned, saved[0])$notes, "old"), "the form loads saved changes, including cleared fields, or falls back to the scan")
+  ids <- sprintf("F%03d", 1:205)
+  pages <- lapply(ids[seq(1, 205, 50)], function(k) app$sp_rs_page(ids, k))
+  check(identical(unlist(lapply(pages, `[[`, "rows")), seq_along(ids)) &&
+        identical(pages[[4]]$next_id, "F201") && identical(pages[[5]]$previous, "F151") &&
+        is.null(pages[[1]]$previous) && is.null(pages[[5]]$next_id), "every flight is reachable beyond 200 with bounded page controls")
+  check(identical(app$sp_rs_page(ids[1:3], "F205")$rows, 1:3) && !length(app$sp_rs_page(NULL, NULL)$rows) &&
+        identical(app$sp_rs_page(ids, "F205")$rows, 201:205), "search handles missing selections, no results and the last partial page")
   ps <- file.path(tmp, "simple_p"); dir.create(file.path(ps, "config"), recursive = TRUE); invisible(file.copy(list.files(file.path(proj, "config"), full.names = TRUE), file.path(ps, "config"), recursive = TRUE))
   cf <- file.path(ps, "config"); md5 <- function() { f <- list.files(cf, full.names = TRUE, recursive = FALSE); f <- f[!dir.exists(f)]; stats::setNames(tools::md5sum(f), basename(f)) }
   fl0 <- app$sp_rs_cfg(ps, "flights", app$FLIGHT_COLS); st0 <- app$sp_rs_cfg(ps, "sites", app$SITE_COLS); nm0 <- app$sp_rs_cfg(ps, "site_names", app$SITE_NAME_COLS)
@@ -735,6 +746,14 @@ local({
   check(r1$display_name == "Line 7" && r1$project == "P1" && r1$notes == "a note" && r1$exclude_from_archive == "yes", "a flight's name, project, notes and archive status land in flights.csv")
   check(identical(r1$positioning_status, pos0), "positioning is not written from the Simple view (it is set in the Workbench)")
   check(any(grepl("Simple view", readLines(file.path(cf, "history", "change_log.csv"), warn = FALSE), fixed = TRUE)), "each save keeps the version before, with who changed it")
+  fp <- cfg_path(ps, "flights")
+  original <- readBin(fp, "raw", n = file.size(fp))
+  fwrite(copy(fl1)[flight_id == id, notes := "later edit"], fp)
+  newer <- md5()
+  warning_text <- tryCatch({ r$undo(); "" }, error = conditionMessage)
+  check(grepl("flights.csv", warning_text, fixed = TRUE) && identical(newer, md5()),
+        "Undo reports a newer flight edit and leaves all three tables untouched")
+  writeBin(original, fp)
   r$undo()
   check(identical(app$sp_rs_cfg(ps, "flights", app$FLIGHT_COLS), fl0) && identical(app$sp_rs_cfg(ps, "sites", app$SITE_COLS), st0) && nrow(app$sp_rs_cfg(ps, "site_names", app$SITE_NAME_COLS)) == nrow(nm0),
         "Undo puts flights.csv, sites.csv and site_names.csv back as they were")

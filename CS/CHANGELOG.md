@@ -5,6 +5,24 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (Simple station view and Undo, 2026-12-17)**
+
+- The chart hides when the chosen measurement has no readings in the selected period. The message lists available measurements.
+- Missing dates no longer hide valid station dates or count an undated station as reporting.
+- Undo checks the project, pending edits and saved tables before restoring a change. Newer edits stop the entire undo.
+- Standard Export uses complete station intervals for its date picker. When no interval is valid, users can explicitly choose to export all dates.
+- **Output changes:** Station records and calculations are unchanged. The Simple report labels missing coverage as unavailable.
+
+**Fixed (project table writes, 2026-12-16)**
+
+- CS checks the project before simple edits, undo and history restoration.
+- **Output changes:** None for ordinary projects. An unsafe destination stops the edit before writing.
+
+**Fixed (CR10X Match, 2026-12-16)**
+
+- CS saves pending edits under the existing project lock. A failed or conflicting save stops matching.
+- **Output changes:** Matching now uses the edited table. Existing outputs are unchanged until matching runs again.
+
 **Fixed: program elements that cannot be read are not guessed; Logger programs writes nothing when browsed (2026-11-03).**
 Sample(1, X(INT(1))) no longer becomes X(1): the field is listed as unknown (X(?)), and repetitions past the end of an
 array are cut at its end and marked; the program's notes on the Logger programs page list what was not read, and

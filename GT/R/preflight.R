@@ -7,7 +7,8 @@ setup_check <- function(cfg) {
   unread <- function(what) function(e) { add("warning", "Metadata", what, paste("could not be read:", conditionMessage(e))); NULL }
   has_reg <- length(cfg$metadata_dir) && nzchar(cfg$metadata_dir) && dir.exists(path.expand(cfg$metadata_dir)) &&
     !is.null(tryCatch(find_registry(cfg$metadata_dir), error = unread("site registry")))
-  config_migrate(cfg$project_dir, "preflight")                                           # older tables moved in once (core config.R)
+  tryCatch(config_migrate_guarded(cfg$project_dir, "preflight", cfg$raw_dirs),
+           error = function(e) add("error", "Metadata", "migration", conditionMessage(e)))
   ms <- tryCatch(meta_sheet(cfg$project_dir, META_FIELDS, report = FALSE, deploy = gt_deploy_rows, map = GT_MAP), error = unread("deployment sheet"))
   cf0 <- attr(ms, "conflicts"); for (i in seq_len(NROW(cf0))) { z <- cf0[i]                  # core metasheet.R: the typed column wins, and says so
     add("warning", "Deployment sheet", z$item, paste0("From and To give ", z$field, " '", z$sheet, "', the ", z$field, " column '", z$list, "', which is used. Change the one that is wrong.")) }

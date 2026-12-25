@@ -4,7 +4,7 @@ Water level loggers (HOBO and Solinst), from raw downloads to water above the se
 
 ## Before you start
 
-- **Raw files.** Put each year's downloads in a year folder and the barologgers in `baro/<year>`: `raw/2025/…`, `raw/baro/2025/…`. U20 and U20L `.hobo` files and Solinst `.xle` files are read as they are; for other HOBO models, keep the HOBOware CSV export beside the `.hobo`. Raw files are never changed.
+- **Raw files.** Put each year's downloads in a year folder and the barologgers in `baro/<year>`: `raw/2025/…`, `raw/baro/2025/…`. U20, U20L and U24-001 `.hobo` files and Solinst `.xle` files are read as they are. For other water logger models, keep the HOBOware CSV export beside the `.hobo`. Raw files are never changed.
 - **Optional.** The WL_Metadata workbook (sites, hang lengths, visit dates) in the project's `metadata/` folder, and dGPS survey exports in `dgps/`. Without a workbook WLR still runs: you give each logger a site on **3 Loggers and deployments**.
 - **Optional.** The tape reading at each download (T-coupler to water) in the workbook or the deployment sheet; other readings by hand on **Manual levels and drift**.
 

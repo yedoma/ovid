@@ -202,3 +202,54 @@ reference_ui <- function(qc) {
               tags$li("Herring, T., Lewkowicz, A.G., et al. (2024). The Canadian Permafrost Electrical Resistivity Survey (CPERS) database. Arctic Science 10. doi:10.1139/as-2023-0058 (the cpers profile)"),
               tags$li("Rosset, E., Hilbich, C., Schneider, S., Hauck, C. (2013). Automatic filtering of ERT monitoring data in mountain permafrost. Near Surface Geophysics 11. doi:10.3997/1873-0604.2013003"))))
 }
+
+# A reference example uses the survey already selected in Standard or the Workbench.
+gs_example_views <- function(title) {
+  if (startsWith(title, "Reciprocal error model")) return(c("Error model", "Repeat error"))
+  if (title %in% c("Geometry, arrays and pseudo-depth", "Electrode arrays")) {
+    return(c("Geometry", "Apparent resistivity"))
+  }
+  if (title == "Statistics") return(c("Distribution", "Apparent resistivity", "Chargeability"))
+  if (title == "Reading instrument files") return(c("Apparent resistivity", "Chargeability", "Contact"))
+  if (grepl("Quality control", title, fixed = TRUE)) return(c("Repeat error", "Contact", "Apparent resistivity"))
+  character()
+}
+
+gs_example_survey <- function(catalogue, selected, available) {
+  if (!NROW(catalogue)) return(NULL)
+  ids <- catalogue$survey_id
+  ids <- ids[!is.na(ids) & nzchar(ids)]
+  if (!length(ids)) return(NULL)
+  if (length(selected) == 1 && selected %in% ids) {
+    if (isTRUE(available(selected))) return(selected)
+    return(NULL)
+  }
+  matches <- ids[available(ids)]
+  if (length(matches)) matches[1] else NULL
+}
+
+gs_example_plot <- function(view, d, flags, contact) {
+  if (view == "Geometry") return(view_geometry(electrodes_of(d)))
+  if (view == "Contact") {
+    validate(need(NROW(contact) && any(is.finite(contact$contact_ohm)), "No contact readings in this survey."))
+    return(view_contact(contact))
+  }
+  if (view == "Error model") {
+    model <- error_model(d)
+    rows <- which(is.finite(model$err) & is.finite(d$resistance_ohm))
+    validate(need(length(rows) > 0, "No resistance readings in this survey."))
+    p <- plotly::plot_ly(x = abs(d$resistance_ohm[rows]), y = 100 * model$err[rows],
+                         type = "scatter", mode = "markers")
+    return(plotly_layout(p, "Absolute resistance (ohm)", "Modelled relative error (%)"))
+  }
+  x <- view_data(d, flags)
+  if (view == "Repeat error") {
+    ok <- is.finite(x$error_pct) & is.finite(x$current_ma) & x$current_ma > 0
+    validate(need(any(ok), "No repeat errors paired with positive current in this survey."))
+    return(view_error_current(x))
+  }
+  colour <- if (view == "Chargeability") "chargeability_mv_v" else "rhoa_ohmm"
+  validate(need(any(is.finite(x[[colour]])), paste("No readings for", tolower(view), "in this survey.")))
+  if (view == "Distribution") return(view_histogram(x, colour))
+  view_pseudosection(x, colour)
+}

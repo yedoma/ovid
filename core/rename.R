@@ -71,17 +71,17 @@ rename_plan <- function(project_dir, kind, old, new, spec = get0("RENAMES", ifno
 
 # Applies a plan: each table read, changed and written beside and renamed (fwrite_safe), the version before kept in
 # config/history. Returns the tables before (for Undo).
-rename_apply <- function(project_dir, plan, who = "", what = "rename") {
+rename_apply <- function(project_dir, plan, who = "", what = "rename") project_guarded(project_dir, function() {
   before <- list()
   for (f in unique(plan$file)) { p <- file.path(path.expand(project_dir), "config", f); d <- read_cfg(p); before[[f]] <- copy(d)
     for (r in split(plan[file == f], by = "column")) { v <- as.character(d[[r$column[1]]]); v[r$row] <- r$after; set(d, j = r$column[1], value = v) }
     backup_cfg(p, d, who, what); fwrite_safe(d, p) }
   invisible(before)
-}
-rename_undo <- function(project_dir, before, who = "") {
+})
+rename_undo <- function(project_dir, before, who = "") project_guarded(project_dir, function() {
   for (f in names(before)) { p <- file.path(path.expand(project_dir), "config", f); backup_cfg(p, before[[f]], who, "undo rename"); fwrite_safe(before[[f]], p) }
   invisible(names(before))
-}
+})
 
 # ---- the panel ---------------------------------------------------------------------------------------------------------------
 rename_ui <- function(id) { ns <- NS(id)

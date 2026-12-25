@@ -140,16 +140,85 @@ attach_companions <- function(surveys, files, meas) {
   list(surveys = surveys, meas = meas, contact = contact, cmd_geometry = geometry)
 }
 
+# Project-only profile placement. A reversal exchanges the two endpoints, then the horizontal
+# offsets from the original start are scaled and shifted. Instrument readings and heights stay intact.
+PROFILE_FIELDS <- c("profile_shift_m", "profile_scale", "profile_reverse")
+
+profile_settings <- function(row) {
+  value <- function(k, default) {
+    v <- trimws(as.character(row[[k]]))
+    if (!length(v) || is.na(v[1]) || !nzchar(v[1])) return(default)
+    v[1]
+  }
+  shift <- suppressWarnings(as.numeric(value("profile_shift_m", "0")))
+  scale <- suppressWarnings(as.numeric(value("profile_scale", "1")))
+  reverse <- tolower(value("profile_reverse", "false"))
+  if (!is.finite(shift) || !is.finite(scale) || scale <= 0) {
+    stop("Enter a finite shift and a positive distance scale.")
+  }
+  if (!reverse %in% c("true", "false", "yes", "no", "1", "0")) stop("Use yes or no for Reverse.")
+  list(shift = shift, scale = scale, reverse = reverse %in% c("true", "yes", "1"))
+}
+
+place_profile <- function(d, settings) {
+  if (!nrow(d) || (!settings$reverse && settings$shift == 0 && settings$scale == 1)) return(d)
+  e <- electrodes_of(d)
+  if (nrow(e) < 2 || anyDuplicated(e$electrode) || any(!is.finite(e$x) | !is.finite(e$y))) {
+    stop("Profile placement needs at least two electrodes with unambiguous horizontal positions.")
+  }
+  original_distance <- c(0, cumsum(sqrt(diff(e$x)^2 + diff(e$y)^2)))
+  original_ids <- copy(e$electrode)
+  flat <- all(e$y == 0)
+  if (flat) setorder(e, x)
+  first <- c(e$x[1], e$y[1])
+  last <- c(e$x[nrow(e)], e$y[nrow(e)])
+  span <- sqrt(sum((last - first)^2))
+  if (!is.finite(span) || span <= 0) stop("The profile endpoints must be distinct.")
+  direction <- (last - first) / span
+  distance <- c(0, cumsum(sqrt(diff(e$x)^2 + diff(e$y)^2)))
+  # Existing one-dimensional lines use their X coordinates. Mapped lines use metres from the first electrode.
+  base <- if (flat) first[1] else 0
+  along <- if (settings$reverse) max(distance) - distance else distance
+  station <- base + settings$shift + settings$scale * along
+  if (any(!is.finite(station))) stop("The corrected positions are outside the numeric range.")
+  out <- copy(d)
+  for (k in c("a", "b", "m", "n")) {
+    idx <- match(d[[k]], e$electrode)
+    local <- which(!is.na(idx))
+    set(out, j = paste0(k, "_station_m"), value = station[idx])
+    origin <- match(d[[k]], original_ids)
+    set(out, j = paste0(k, "_original_m"), value = original_distance[origin])
+    for (j in 1:2) {
+      col <- paste0(k, c("x", "y")[j])
+      original <- as.numeric(d[[col]])
+      set(out, j = paste0(col, "_as_read"), value = original)
+      corrected <- original
+      offset <- if (settings$reverse) last[j] - original[local] else original[local] - first[j]
+      corrected[local] <- first[j] + settings$scale * offset + settings$shift * direction[j]
+      if (any(!is.finite(corrected[local]))) stop("The corrected coordinates are outside the numeric range.")
+      set(out, j = col, value = corrected)
+    }
+  }
+  out
+}
+
 # Elevations people add (config/elevations.csv): rows with an electrode number set that electrode's z; rows with a distance
 # along the line are interpolated to every electrode. Only z changes; the instrument's apparent resistivity is kept as read.
 apply_elevations <- function(d, elev) {
   if (is.null(elev) || !nrow(elev) || !nrow(d)) return(d)
   e <- electrodes_of(d); e[, s := c(0, cumsum(sqrt(diff(x)^2 + diff(y)^2)))]
+  # Heights given by distance remain attached to the same physical electrode.
+  if ("original_m" %in% names(e)) e[, s := original_m]
   num <- function(x) suppressWarnings(as.numeric(x))
-  byn <- elev[nzchar(electrode)]; byd <- elev[!nzchar(electrode) & nzchar(distance_m)]
+  id <- num(elev$electrode)
+  distance <- num(elev$distance_m)
+  height <- num(elev$elevation_m)
+  byn <- is.finite(id) & id > 0 & id == floor(id) & is.finite(height)
+  byd <- !nzchar(trimws(elev$electrode), keepNA = FALSE) & is.finite(distance) & is.finite(height)
   z <- rep(NA_real_, nrow(e))
-  if (nrow(byd) >= 2) z <- approx(num(byd$distance_m), num(byd$elevation_m), xout = e$s, rule = 2)$y
-  if (nrow(byn)) { i <- match(e$electrode, as.integer(byn$electrode)); z[!is.na(i)] <- num(byn$elevation_m)[i[!is.na(i)]] }
+  if (uniqueN(distance[byd]) >= 2) z <- approx(distance[byd], height[byd], xout = e$s, rule = 2)$y
+  i <- match(e$electrode, id[byn])
+  z[!is.na(i)] <- height[byn][i[!is.na(i)]]
   if (all(is.na(z))) return(d)
   d <- copy(d)
   for (k in c("a", "b", "m", "n")) { j <- match(d[[k]], e$electrode); zz <- z[j]; cz <- paste0(k, "z")
@@ -159,7 +228,16 @@ apply_elevations <- function(d, elev) {
 
 electrodes_of <- function(d) {
   e <- unique(rbindlist(lapply(c("a", "b", "m", "n"), function(k) d[, .(electrode = get(k), x = get(paste0(k, "x")), y = get(paste0(k, "y")), z = get(paste0(k, "z")))])))
-  setorder(e[!is.na(electrode) & electrode > 0], electrode)[]
+  e <- setorder(e[!is.na(electrode) & electrode > 0], electrode)
+  if ("a_station_m" %in% names(d)) {
+    positions <- rbindlist(lapply(c("a", "b", "m", "n"), function(k) {
+      data.table(electrode = d[[k]], station_m = d[[paste0(k, "_station_m")]],
+                 original_m = d[[paste0(k, "_original_m")]])
+    }))
+    i <- match(e$electrode, positions$electrode)
+    e[, `:=`(station_m = positions$station_m[i], original_m = positions$original_m[i])]
+  }
+  e[]
 }
 
 geometry_summary <- function(surveys, meas) {

@@ -44,7 +44,7 @@ mod_archive_server <- function(id, cat_s, transects, open_survey) {
     observe({ s <- cat_s()
       updateSelectInput(session, "f_year", choices = sort(unique(na.omit(s$year)), decreasing = TRUE), selected = isolate(input$f_year))
       updateSelectInput(session, "f_folder", choices = sort(unique(s$folder)))
-      pj <- sort(unique(c(s$project[nzchar(s$project)], isolate(load_configs(CFG)$projects$project))))
+      pj <- sort(unique(c(s$project[nzchar(s$project)], isolate(read_configs(CFG)$projects$project))))
       tr <- sort(unique(c(s$transect_id[nzchar(s$transect_id)], isolate(transects())$transect_id)))
       updateSelectInput(session, "f_project", choices = c(pj, `No project` = "(none)"), selected = isolate(input$f_project))
       updateSelectInput(session, "f_transect", choices = c(tr, `No transect` = "(none)"), selected = isolate(input$f_transect))
@@ -83,10 +83,10 @@ mod_archive_server <- function(id, cat_s, transects, open_survey) {
     assign_selected <- function(field, value) {
       r <- input$archive_rows_selected; if (!length(r)) return(showNotification("Select one or more surveys first", type = "warning"))
       value <- trim(value %||% ""); if (!nzchar(value)) return(showNotification("Pick or type a name first", type = "warning"))
-      sids <- filtered()$survey_id[r]; cf <- load_configs(CFG)$surveys
+      sids <- filtered()$survey_id[r]; cf <- read_configs(CFG)$surveys
       for (sid in setdiff(sids, cf$survey_id)) cf <- rbind(cf, ensure_cols(data.table(survey_id = sid), SURVEY_COLS)[, ..SURVEY_COLS])
       set(cf, which(cf$survey_id %in% sids), field, value); write_cfg(cf, CFG$project_dir, "surveys", who = "app")
-      if (field == "project") { pj <- load_configs(CFG)$projects
+      if (field == "project") { pj <- read_configs(CFG)$projects
         if (!value %in% pj$project) write_cfg(rbind(pj, ensure_cols(data.table(project = value), PROJECT_COLS)[, ..PROJECT_COLS]), CFG$project_dir, "projects", who = "app") }
       if (field == "transect_id") { t <- transects()
         if (!value %in% t$transect_id) { t <- rbind(t, ensure_cols(data.table(transect_id = value), TRANSECT_COLS)[, ..TRANSECT_COLS])

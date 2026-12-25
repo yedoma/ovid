@@ -3,7 +3,7 @@
 # variables (input, output, session, rv, proj, E, mark, cat_s, ...). Keep the order in app.R: later pages may use earlier ones.
 
   # ---- map and transects
-  transects <- reactiveVal(load_configs(CFG)$transects); t_sel <- reactiveVal("")
+  transects <- reactiveVal(read_configs(CFG)$transects); t_sel <- reactiveVal("")
   observe({ t <- transects(); updateSelectInput(session, "t_pick", choices = c(`New transect` = "", setNames(t$transect_id, ifelse(nzchar(t$name), paste0(t$transect_id, " \u00b7 ", t$name), t$transect_id))),
                                                 selected = t_sel()) })
   observe({ s <- cat_s()[kind %in% c("original", "merged")]; update_selectize(session, "t_surveys", choices = setNames(s$survey_id, paste(s$date, s$name)), selected = isolate(input$t_surveys), server = TRUE) })
@@ -33,7 +33,7 @@
         else sprintf("%s of %s surveys are on the map; the others are not on a transect with start and end coordinates. ", num(n), num(nrow(s))),
         actionLink("map_import", "Import coordinates"), " (a CSV or Excel file with a transect id and its start and end latitude and longitude).") })
   observeEvent(input$map_import, open_import())
-  output$map <- plotly::renderPlotly(transect_map(transects(), cat_s(), load_configs(CFG)$sites, input$t_pick %||% "",
+  output$map <- plotly::renderPlotly(transect_map(transects(), cat_s(), read_configs(CFG)$sites, input$t_pick %||% "",
                                                   years = if (length(input$map_years)) input$map_years, projects = if (length(input$map_projects)) input$map_projects,
                                                   basemap = input$map_base %||% "satellite", legend = input$map_legend %||% TRUE))
   t_rows <- reactive({ t <- transects(); s <- cat_s()[kind %in% c("original", "merged") & nzchar(transect_id)]
@@ -67,7 +67,7 @@
     for (k in names(vals)) set(t, which(t$transect_id == id), k, vals[[k]])
     write_cfg(t, CFG$project_dir, "transects", who = "app"); transects(t)
     # link the surveys picked (and unlink those no longer picked)
-    cf <- load_configs(CFG)$surveys; pick <- input$t_surveys %||% character()
+    cf <- read_configs(CFG)$surveys; pick <- input$t_surveys %||% character()
     for (sid in setdiff(pick, cf$survey_id)) cf <- rbind(cf, ensure_cols(data.table(survey_id = sid), SURVEY_COLS)[, ..SURVEY_COLS])
     cf[transect_id %in% c(id, old) & !survey_id %in% pick, transect_id := ""]; cf[survey_id %in% pick, transect_id := id]
     write_cfg(cf, CFG$project_dir, "surveys", who = "app")
@@ -79,7 +79,15 @@
   output$cat_path <- renderUI({ cat_s()
     if (is_imported()) span(class = "tag", style = paste0("color:", PAL$gold), "Viewing ", basename(PROJECT), " (imported) \u00b7 ", actionLink("back_home", "back to my catalogue"))
     else span(class = "muted", paste("catalogue:", CAT)) })
-  switch_project <- function(dir) { CFG$project_dir <<- dir; set_paths(); proj(dir); cat_s(load_catalogue()); qc(load_configs(CFG)$qc); ELEV(load_configs(CFG)$elevations); transects(load_configs(CFG)$transects) }
+  switch_project <- function(dir) {
+    CFG$project_dir <<- dir
+    set_paths()
+    proj(dir)
+    cat_s(load_catalogue())
+    qc(read_configs(CFG)$qc)
+    ELEV(read_configs(CFG)$elevations)
+    transects(read_configs(CFG)$transects)
+  }
   observeEvent(input$cat_import, {
     nm <- safe_name(sub("\\.zip$", "", input$cat_import$name, ignore.case = TRUE)); if (!nzchar(gsub("[._]", "", nm))) nm <- format(Sys.time(), "import_%Y%m%d_%H%M%S")   # never the imports folder itself
     dest <- file.path(dirname(path.expand(HOME_PROJECT)), "GS_imports", nm)

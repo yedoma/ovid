@@ -13,7 +13,7 @@
     span(class = "muted", sprintf("%d lines found; %d can be viewed (%d from unrenamed .partial copies, %d truncated), %d with GPS, %d with markers. %s", nrow(g), nrow(v), sum(v$partial), sum(v$status == "truncated"),
          sum(!is.na(v$cor)), sum(!is.na(v$mrk)), { w <- g[!status %in% c("ok", "truncated"), .N, by = status]; if (nrow(w)) paste0("Not viewable: ", paste(w$N, w$status, collapse = "; "), ".") else "" })) })
   gpr_tick <- reactiveVal(0L)                                                # a flow, marker or pick was saved
-  gpr_tracks <- reactive({ g <- gpr_ok()[!is.na(cor)]; setNames(lapply(g$cor, read_cor), g$line) })
+  gpr_tracks <- reactive(gpr_track_list(gpr_ok()))
   # GPR processing, one screen for both interfaces (pages/mod_gpr_flow.R), and the GPR Map that shares its line and radargram
   gflow <- mod_gpr_flow_server("gprflow", gpr_ok, gpr_tracks, proj, gpr_tick)
   mod_gpr_map_server("gprmap", lines = gpr_ok, tracks = gpr_tracks, selected = gflow$line, markers = gflow$markers,

@@ -28,7 +28,8 @@ TRANSECT_COLS <- c("transect_id", "site", "name", "start_lat", "start_lon", "end
 SURVEY_COLS   <- c("survey_id", "display_name", "acquired_date", "instrument_model", "project", "site", "transect_id", "operator", "conditions", "ground_conditions",
                    "notes", "quality", "quality_reasons", "quality_notes", "exclude_from_archive",
                    # reporting (Herring et al. 2023, Table 1; CPERS): how the electrodes were set, and how the data were inverted
-                   "electrode_contact", "inversion_software", "inversion_parameters", "inversion_rms_pct")
+                   "electrode_contact", "inversion_software", "inversion_parameters", "inversion_rms_pct",
+                   "profile_shift_m", "profile_scale", "profile_reverse")
 QC_COLS       <- c("profile", "applies_to", "rule", "value", "flag", "enabled", "notes", "rule_id")
 MANUAL_COLS   <- c("survey_id", "meas_ids", "electrode", "flag", "active", "reason", "author", "date")
 ELECTRODE_COLS <- c("survey_id", "transect_id", "electrode", "status", "from", "to", "reason", "author")   # status off: the electrode was turned off

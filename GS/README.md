@@ -6,6 +6,16 @@
 
 Catalogues electrical resistivity survey files (AGI SuperSting, IRIS Syscal), reads them into one measurement model, links copies and derived sets to their original survey, and applies QC profiles that flag measurements without deleting them. It does not do inversion.
 
+On the Survey page, open Data to scroll through measurements. Find and column sorting work across the whole survey.
+
+Select a survey, then open Reference and choose Geometry, Quality control, Statistics or a related ERT topic. **Show on my data** opens a plot without changing display settings. For reciprocal error, the note under the plot says how the model was chosen. A preview-only survey has no measured example.
+
+In the Workbench elevation table, match a survey ID, an electrode number or distance along the line, and an elevation in metres. Review any warnings before saving. The QC page remains the place to turn electrodes off. In Workbench QC, use **Import electrode status** to load a file of electrode ranges and survey or transect IDs. Elevation IDs must be positive whole numbers. Interpolation requires two distinct distances with valid heights.
+
+In Workbench, open Edit data and choose Shift, reverse or scale. Reversing exchanges the endpoints. Scale multiplies horizontal distances from the start, then the shift moves the line in metres. Rescan to apply. The instrument coordinates remain in the columns ending in `_as_read`. Heights, geometric factors and apparent resistivity are unchanged. Correct invalid entries directly in the dialog. **Use original positions** resets the form without saving. Choose **Save placement** and rescan to apply, or **Cancel** to leave the saved placement alone.
+
+On a straight X profile the start is the lowest X. On a mapped line the start is the first numbered electrode and a positive shift follows the direction to the last electrode. Select the original survey when entering corrections. For an imported catalogue, open the source project to apply placement.
+
 | Goes in | Comes out |
 |---|---|
 | AGI SuperSting `.stg` files with `.crs` and `.cmd` | Catalogue of surveys and files |

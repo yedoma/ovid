@@ -378,10 +378,16 @@ imp_memory_get <- function(project_dir, tg) { p <- imp_memory_path(project_dir)
 imp_memory_put <- function(project_dir, tg, headings, map) { p <- imp_memory_path(project_dir); if (!length(headings)) return(invisible(FALSE))
   k <- nzchar(map) & !startsWith(map, "+"); if (!any(k)) return(invisible(FALSE))
   new <- data.table(target = tg, heading = headings[k], field = map[k])
-  # safe: a damaged memory file is replaced by a new one
-  old <- tryCatch(if (file.exists(p)) fread(file = p, colClasses = "character", na.strings = NULL) else NULL, error = function(e) NULL)
-  keep <- if (!is.null(old) && all(c("target", "heading", "field") %in% names(old))) old[!(target == tg & imp_norm(heading) %in% imp_norm(new$heading)), .(target, heading, field)] else NULL
-  tryCatch({ dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE); fwrite(rbind(keep, new), p); invisible(TRUE) }, error = function(e) invisible(FALSE)) }
+  # Take the same lock as other set-up writes, including for the read before merging.
+  invisible(tryCatch(project_guarded(project_dir, function() {
+    old <- if (file.exists(p)) fread(file = p, colClasses = "character", na.strings = NULL) else NULL
+    if (!is.null(old) && !all(c("target", "heading", "field") %in% names(old))) return(FALSE)
+    keep <- if (!is.null(old)) old[!(target == tg & imp_norm(heading) %in% imp_norm(new$heading)), .(target, heading, field)] else NULL
+    dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
+    fwrite_safe(rbind(keep, new), p)
+    TRUE
+  }), error = function(e) FALSE))
+}
 
 # ---- fields for tables that declare none ---------------------------------------------------------------------------------
 # A set-up table with no IMPORT_SPECS entry (core deployments.R has one for the deployment sheet) still gets its dates, numbers

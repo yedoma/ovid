@@ -6,8 +6,8 @@ load_catalogue <- function() {
                datetime_start = character(), datetime_end = character(), year = integer(), n_read = integer(), pct_retained = numeric())
   s[datetime_start == "", datetime_start := NA_character_]
   # what people entered (config/surveys.csv) is read fresh, so changes made outside the app show without a rebuild
-  cf <- tryCatch(load_configs(CFG)$surveys, error = function(e) NULL)
-  if (!is.null(cf) && nrow(cf)) for (k in setdiff(SURVEY_COLS, c("survey_id", "project"))) {
+  cf <- tryCatch(read_configs(CFG)$surveys, error = function(e) NULL)
+  if (!is.null(cf) && nrow(cf)) for (k in setdiff(SURVEY_COLS, c("survey_id", "project", PROFILE_FIELDS))) {
     if (!k %in% names(s)) s[, (k) := ""]; s[, (k) := as.character(get(k))]
     i <- match(s$survey_id, cf$survey_id); hit <- !is.na(i); set(s, which(hit), k, cf[[k]][i[hit]]) }
   if (!is.null(cf) && nrow(cf)) { i <- match(s$survey_id, cf$survey_id); hit <- !is.na(i) & nzchar(cf$project[i] %|na|% "")   # a project people set wins over the folder guess

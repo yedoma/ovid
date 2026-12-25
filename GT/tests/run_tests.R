@@ -658,6 +658,9 @@ local({                                                               # depths, 
   check("depths typed for a site go to its sensors in their order on the string, noted set by hand (a run keeps them)",
         identical(trimws(x1$depth_m), trimws(z)) && all(x1$depth_source == "set by hand"))
   check("each save keeps the version before, with who changed it", any(grepl("Simple view", readLines(file.path(cf, "history", "change_log.csv"), warn = FALSE), fixed = TRUE)))
+  r$undo(); se4 <- app$sp_gt_cfg(ps, "sensors", SENSOR_COLS)
+  check("Undo puts the tables back as they were before that save", identical(se4[site == s0]$serial, se0[site == s0]$serial) && !any(se4$site == "Pit A" & se4$depth_source == "set by hand"))
+  r <- app$sp_gt_apply(ps, ops, "tt")
   mv <- rbind(app$SIMPLE_OPS, data.table(type = "move", group = "Pit A", to = "Pit B", item = sn, at = "2020-06-01"), fill = TRUE); for (v in c("lat", "lon")) set(mv, j = v, value = NA_real_)
   r2 <- app$sp_gt_apply(ps, mv, "tt"); se2 <- app$sp_gt_cfg(ps, "sensors", SENSOR_COLS)
   check("a string moved from a date: its rows at the old site end the day before and start again at the new site",
@@ -693,8 +696,17 @@ local({                                                               # depths, 
   tl <- as.character(app$sp_gt_depth_link(app$simple_tile("Pit X", "warn"), "Pit X"))
   check("a View tile's Set depths link opens the Edit step's depth editor on that site, outside the tile's button",
         grepl("sp_set_depths", tl, fixed = TRUE) && grepl("&quot;Pit X&quot;", tl, fixed = TRUE) && !grepl("sp_set_depths", regmatches(tl, regexpr("(?s)<button.*?</button>", tl, perl = TRUE)), fixed = TRUE))
-  r$undo(); se4 <- app$sp_gt_cfg(ps, "sensors", SENSOR_COLS)
-  check("Undo puts the tables back as they were before that save", identical(se4[site == s0]$serial, se0[site == s0]$serial) && !any(se4$site == "Pit A" & se4$depth_source == "set by hand"))
+  newer <- md5()
+  failed <- tryCatch({ r$undo(); "" }, error = conditionMessage)
+  check("Undo refuses a newer sensor edit before changing any table", grepl("sensors.csv", failed, fixed = TRUE) && identical(newer, md5()))
+  matches <- data.table(site = rep(c("A", "B", "C", "D", "E", "F"), each = 2L),
+                        sensor = "T", model = c("M", "M", "X", "M", "M", "X", "M", "M", "M", "X", "", ""),
+                        end = c("old", "", "old", "", "old", "", "old", "old", "", "", "old", ""))
+  choices <- app$sp_gt_choices(matches, "A")
+  check("bulk depths use only current matching models and manual copy uses the editable count",
+        identical(choices$many, "B") && identical(choices$copy, c("B", "C", "F")))
+  check("mixed, unknown and retired source models cannot bulk apply depths",
+        all(vapply(c("D", "E", "F"), function(k) !length(app$sp_gt_same_model(matches, k)), TRUE)))
 })
 check("with no metadata folder set, none is read (it pointed into the projects folder, so a test project read another project's registry)",
       identical(CFG$metadata_dir, "") && is.null(find_registry(CFG$metadata_dir)))

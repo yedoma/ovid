@@ -8,6 +8,17 @@
 # (a rename through rename.R). Positioning, links, file rules, clocks and GNSS bases are not edited here. Sourced by app.R.
 
 SP_RS_TILES <- 8                                # groups shown before "Show all"
+# Derive the page from the selected flight so filtering cannot leave an empty page.
+sp_rs_page <- function(ids, selected, size = 50L) {
+  n <- length(ids)
+  if (!n) return(list(rows = integer(), previous = NULL, next_id = NULL))
+  i <- match(selected, ids, nomatch = 1L)
+  first <- if (length(i)) ((i - 1L) %/% size) * size + 1L else 1L
+  last <- min(first + size - 1L, n)
+  list(rows = seq.int(first, last), previous = if (first > 1L) ids[first - size],
+       next_id = if (last < n) ids[last + 1L])
+}
+
 SP_RS_FOLDER_ITEM <- "site for this folder name"   # the list-of-changes entry that maps a folder name to a site (site_names.csv)
 # Flights (photo sets left out) whose positions are RTK or PPK corrected: counted over the same rows the check divides by
 # (it said "1 of 0 flights" when a photo set was corrected).
@@ -50,6 +61,13 @@ sp_rs_flights <- function(fl, ck, cfg_fl, sites) {
   f[is.na(look), look := FALSE]
   f[]
 }
+# Saved settings can be newer than the last scan. A cleared field is an intentional edit.
+sp_rs_form <- function(row, saved) {
+  x <- if (nrow(saved)) saved[1] else row[1]
+  list(display_name = x$display_name, project = x$project, notes = x$notes,
+       exclude_from_archive = if (tolower(x$exclude_from_archive) %in% c("yes", "true", "1")) "yes" else "")
+}
+
 sp_rs_groups <- function(f, by) { if (is.null(f) || !nrow(f)) return(NULL)
   f <- copy(f); f[, g := switch(by, year = year, site = fifelse(nzchar(place), place, "No site yet"), fifelse(nzchar(folder_guess), folder_guess, "(no folder name)"))]
   f[, .(flights = .N, sensors = paste(utils::head(names(sort(table(sensor[nzchar(sensor)]), decreasing = TRUE)), 3), collapse = ", "),
@@ -95,7 +113,7 @@ sp_rs_view_ui <- function() tagList(
                                 selectInput("sp_year", NULL, "All years", width = "130px")),
         plotly::plotlyOutput("sp_map", height = "380px"),
         p(class = "sp-dim sp-small", "Photo footprints from the camera's sensor and focal length at the flying height (pinhole, nadir); LiDAR as its swath. Coloured by drone, sensor and year, each year its own shade (footprint colours, Standard: Set-up tables)."))),
-  div(class = "sp-card", div(class = "sp-h", textOutput("sp_rows_title", inline = TRUE)), uiOutput("sp_rows")),
+  div(class = "sp-card", div(class = "sp-h", textOutput("sp_rows_title", inline = TRUE)), uiOutput("sp_pages"), div(style = "overflow-x:auto", uiOutput("sp_rows"))),
   div(class = "sp-card", div(class = "sp-h", textOutput("sp_flight_title", inline = TRUE)), uiOutput("sp_flight")))
 
 sp_rs_edit_ui <- function() tagList(uiOutput("sp_folders"), uiOutput("sp_flight_card"), simple_edit_ui("spe", "site", "flights"))
@@ -300,11 +318,25 @@ simple_server <- function(input, output, session, std) {
     plotly::layout(g, mapbox = list(style = "open-street-map", center = list(lat = mean(range(lat)), lon = mean(range(lon))), zoom = max(3, min(15, 13 - log2(max(diff(range(lat)), diff(range(lon)) / 2, 1e-3) * 50)))),
                    margin = list(l = 0, r = 0, t = 0, b = 0), paper_bgcolor = PAL$bg) |> plotly::config(displaylogo = FALSE) })
   output$sp_rows_title <- renderText({ k <- cur(); if (is.null(k)) "" else paste("Flights ·", k) })
-  output$sp_rows <- renderUI({ r <- rows_g(); if (is.null(r) || !nrow(r)) return(NULL); k <- cur_f(); ck <- std$fchk(); ch <- checks_html(ck[match(r$flight_id, ck$flight_id)])
+  flight_page <- reactive(sp_rs_page(rows_g()$flight_id, cur_f()))
+  observeEvent(input$sp_flights_prev, { id <- flight_page()$previous; if (length(id)) fpick(id) })
+  observeEvent(input$sp_flights_next, { id <- flight_page()$next_id; if (length(id)) fpick(id) })
+  output$sp_pages <- renderUI({
+    page <- flight_page()
+    n <- length(rows_g()$flight_id)
+    if (!n) return(NULL)
+    div(class = "sp-row", style = "margin:6px 0",
+        span(role = "status", sprintf("Showing %d to %d of %d", min(page$rows), max(page$rows), n)),
+        if (length(page$rows) < n) tagList(
+          actionButton("sp_flights_prev", "Previous", class = "sp-btn2", disabled = is.null(page$previous)),
+          actionButton("sp_flights_next", "Next", class = "sp-btn2", disabled = is.null(page$next_id))))
+  })
+  output$sp_rows <- renderUI({ r <- rows_g(); if (is.null(r) || !nrow(r)) return(NULL); r <- r[flight_page()$rows]; k <- cur_f(); ck <- std$fchk(); ch <- checks_html(ck[match(r$flight_id, ck$flight_id)])
     tags$table(class = "sp-table", tags$thead(tags$tr(tags$th("Date"), tags$th("Flight"), tags$th("Sensor"), tags$th(class = "sp-n", "Images"), tags$th("Positioning"), tags$th(class = "sp-n", "GSD"), tags$th("Checks"))),
-      tags$tbody(lapply(seq_len(min(nrow(r), 200)), function(i) { f <- r[i]
+      tags$tbody(lapply(seq_len(nrow(r)), function(i) { f <- r[i]
         tags$tr(class = if (identical(f$flight_id, k)) "on", style = "cursor:pointer", onclick = sprintf("Shiny.setInputValue('sp_flight', %s, {priority: 'event'})", jsonlite::toJSON(f$flight_id, auto_unbox = TRUE)),
-          tags$td(f$date), tags$td(tags$b(f$name), if (sp_rs_num(f$n_copies) > 1) span(class = "sp-dim", sprintf(" · %d copies", as.integer(f$n_copies)))), tags$td(f$sensor),
+          tags$td(f$date), tags$td(tags$button(type = "button", style = "background:none;border:0;padding:0;color:inherit;text-align:left;font-weight:600",
+            `aria-pressed` = if (identical(f$flight_id, k)) "true" else "false", f$name), if (sp_rs_num(f$n_copies) > 1) span(class = "sp-dim", sprintf(" · %d copies", as.integer(f$n_copies)))), tags$td(f$sensor),
           tags$td(class = "sp-n", num(sp_rs_num(f$n_images))), tags$td(f$positioning_status), tags$td(class = "sp-n", f$gsd), tags$td(HTML(ch[i]))) }))) })
   output$sp_flight_title <- renderText({ k <- cur_f(); f <- F(); if (is.null(k)) "" else { r <- f[flight_id == k]; paste(r$date, "·", r$name) } })
   output$sp_flight <- renderUI({ k <- cur_f(); req(k); f <- F()[flight_id == k]; ck <- std$fchk()[flight_id == k]
@@ -328,9 +360,26 @@ simple_server <- function(input, output, session, std) {
     r[, `:=`(lat = sp_rs_num(st$latitude[match(group, st$site)]), lon = sp_rs_num(st$longitude[match(group, st$site)]))]
     r[] })
   touched <- c("sites.csv", "flights.csv", "site_names.csv")
-  busy <- reactive({ invalidateLater(3000); k <- ls(OVID_PENDING); if (!length(k)) return(character())
-    k <- k[dirname(k) == live_path(file.path(pd(), "config"))]; intersect(unique(basename(k)), touched) })
-  ed <- simple_edit_server("spe", rows, apply = function(ops, who) { r <- sp_rs_apply(pd(), ops, who); std$reload(); r },
+  pending <- function() {
+    paths <- ls(OVID_PENDING)
+    paths <- paths[dirname(paths) == live_path(file.path(pd(), "config"))]
+    intersect(unique(basename(paths)), touched)
+  }
+  busy <- reactive({ invalidateLater(3000); pending() })
+  ed <- simple_edit_server("spe", rows, apply = function(ops, who) {
+    project <- live_path(pd())
+    if (length(pending())) stop("Finish the open table edits first.")
+    r <- sp_rs_apply(project, ops, who)
+    restore <- r$undo
+    r$undo <- function() {
+      if (!identical(project, live_path(pd()))) stop("Reopen the catalogue where you saved these changes.")
+      if (length(pending())) stop("Finish the open table edits before using Undo.")
+      restore()
+      std$reload()
+    }
+    std$reload()
+    r
+  },
     busy = busy, noun = "site", items = "flights",
     fields = list(list(id = "region", label = "Region", type = "text", get = function(k) { st <- sites_tab(); v <- st$region[st$site == k]; if (length(v)) v[1] else "" })))
   # folder names to sites: each a change in the list (site_names.csv); a camera's or a backup's folder names nothing
@@ -357,19 +406,25 @@ simple_server <- function(input, output, session, std) {
     ed$propose(data.table(type = "field", group = t$found[ch], item = SP_RS_FOLDER_ITEM, to = v[ch])) })
   # one flight's details (positioning is shown only: it is set in the Workbench)
   output$sp_flight_card <- renderUI({ f <- F(); if (is.null(f)) return(NULL); ch <- stats::setNames(f$flight_id, paste0(f$date, " · ", f$name, " · ", f$sensor))
+    id <- isolate(input$sp_ed_f) %||% cur_f()
+    if (!length(id) || !id %in% f$flight_id) id <- f$flight_id[1]
+    values <- sp_rs_form(f[flight_id == id], cfg_fl()[flight_id == id])
     div(class = "sp-card", div(class = "sp-h", "Flight details"),
       div(class = "sp-row", style = "margin-top:0;align-items:flex-end;flex-wrap:wrap",
-        selectizeInput("sp_ed_f", "Flight", ch, selected = isolate(input$sp_ed_f) %||% cur_f(), width = "340px"),
-        textInput("sp_ed_name", "Name", width = "180px"), textInput("sp_ed_proj", "Project", width = "150px"), textInput("sp_ed_notes", "Notes", width = "220px"),
-        selectInput("sp_ed_ex", "Archive", c("Included" = "", "Left out" = "yes"), width = "130px"), actionButton("sp_ed_add", "Add to changes", class = "sp-btn")),
+        selectizeInput("sp_ed_f", "Flight", ch, selected = id, width = "340px"),
+        textInput("sp_ed_name", "Name", value = values$display_name, width = "180px"), textInput("sp_ed_proj", "Project", value = values$project, width = "150px"), textInput("sp_ed_notes", "Notes", value = values$notes, width = "220px"),
+        selectInput("sp_ed_ex", "Archive", c("Included" = "", "Left out" = "yes"), selected = values$exclude_from_archive, width = "130px"), actionButton("sp_ed_add", "Add to changes", class = "sp-btn")),
       p(class = "sp-dim sp-small", textOutput("sp_ed_pos", inline = TRUE))) })
   output$sp_ed_pos <- renderText({ f <- F(); r <- f[flight_id == (input$sp_ed_f %||% "")]; if (!nrow(r)) return("")
     paste0("Positioning: ", r$positioning_status, " (set in the Workbench). Which site a flight is at: drag it onto a site below.") })
   observeEvent(input$sp_ed_f, { f <- F(); r <- f[flight_id == input$sp_ed_f]; if (!nrow(r)) return(); c0 <- cfg_fl()[flight_id == input$sp_ed_f]
-    updateTextInput(session, "sp_ed_name", value = r$display_name); updateTextInput(session, "sp_ed_proj", value = r$project); updateTextInput(session, "sp_ed_notes", value = r$notes)
-    updateSelectInput(session, "sp_ed_ex", selected = if (nrow(c0) && tolower(c0$exclude_from_archive) %in% c("yes", "true", "1")) "yes" else "") })
+    values <- sp_rs_form(r, c0)
+    updateTextInput(session, "sp_ed_name", value = values$display_name)
+    updateTextInput(session, "sp_ed_proj", value = values$project)
+    updateTextInput(session, "sp_ed_notes", value = values$notes)
+    updateSelectInput(session, "sp_ed_ex", selected = values$exclude_from_archive) })
   observeEvent(input$sp_ed_add, { f <- F(); r <- f[flight_id == input$sp_ed_f]; req(nrow(r) > 0); c0 <- cfg_fl()[flight_id == input$sp_ed_f]; k <- sp_rs_key(r$name, r$flight_id)
-    now <- list(display_name = r$display_name, project = r$project, notes = r$notes, exclude_from_archive = if (nrow(c0) && tolower(c0$exclude_from_archive) %in% c("yes", "true", "1")) "yes" else "")
+    now <- sp_rs_form(r, c0)
     new <- list(display_name = trim(input$sp_ed_name %||% ""), project = trim(input$sp_ed_proj %||% ""), notes = trim(input$sp_ed_notes %||% ""), exclude_from_archive = input$sp_ed_ex %||% "")
     ch <- names(new)[!mapply(identical, new, now)]; if (!length(ch)) return(showNotification("Nothing changed for this flight.", type = "message"))
     ed$propose(data.table(type = "field", group = k, item = ch, to = unlist(new[ch]))) })
@@ -422,7 +477,14 @@ simple_server <- function(input, output, session, std) {
 #           display_name, project, notes or exclude_from_archive of a flight (group: sp_rs_key) in flights.csv
 sp_rs_apply <- function(pd, ops, who) {
   before <- list(); keep <- function(f) { fp <- file.path(pd, "config", f); if (is.null(before[[f]])) before[[f]] <<- if (file.exists(fp)) copy(read_cfg(fp)) else NA }
-  wr <- function(what, d, why) { f <- CONFIG_FILES[[what]]$file; fp <- cfg_path(pd, what); keep(f); dir.create(dirname(fp), showWarnings = FALSE, recursive = TRUE); backup_cfg(fp, d, who, why); fwrite_safe(d, fp) }
+  wr <- function(what, d, why) project_guarded(pd, function() {
+    f <- CONFIG_FILES[[what]]$file
+    fp <- cfg_path(pd, what)
+    keep(f)
+    dir.create(dirname(fp), showWarnings = FALSE, recursive = TRUE)
+    backup_cfg(fp, d, who, why)
+    fwrite_safe(d, fp)
+  })
   site_row <- function(st, k) { i <- which(st$site == k); if (length(i)) return(list(st = st, i = i[1])); st <- rbind(st, sp_rs_blank(st, site = k)); list(st = st, i = nrow(st)) }
   ensure_site <- function(k) { if (!nzchar(k)) return(); st <- sp_rs_cfg(pd, "sites", SITE_COLS); if (!tolower(k) %in% tolower(st$site)) wr("sites", rbind(st, sp_rs_blank(st, site = k, notes = "made in the Simple view")), "site (Simple view)") }
   fl_row <- function(cf, id) { i <- which(cf$flight_id == id); if (length(i)) return(list(cf = cf, i = i[1])); cf <- rbind(cf, sp_rs_blank(cf, flight_id = id)); list(cf = cf, i = nrow(cf)) }
@@ -440,10 +502,25 @@ sp_rs_apply <- function(pd, ops, who) {
       wr("site_names", sp_rs_chr(site_names_set(sp_rs_cfg(pd, "site_names", SITE_NAME_COLS), q$group, q$to), SITE_NAME_COLS), "folder name to site (Simple view)"); ensure_site(q$to)
     } else if (q$type == "field" && q$item %in% c("display_name", "project", "notes", "exclude_from_archive")) {
       x <- fl_row(sp_rs_cfg(pd, "flights", FLIGHT_COLS), sp_rs_id(q$group)); set(x$cf, x$i, q$item, q$to); wr("flights", x$cf, paste(q$item, "(Simple view)")) } }
+  # Check the whole save before Undo restores even one table.
+  fingerprints <- function() vapply(names(before), function(f) file_md5(file.path(pd, "config", f)), "")
+  saved <- fingerprints()
   n <- nrow(ops)
   fold_n <- sum(ops$type == "field" & ops$item %in% SP_RS_FOLDER_ITEM)   # only folder names wait for a rebuild; a flight's edits show at once
   list(ok = TRUE, message = paste0(sprintf("Saved %d change%s.", n, if (n > 1) "s" else ""), if (fold_n) " Folder names reach their flights at the next scan (Import)." else ""),
-       undo = function() for (f in names(before)) { fp <- file.path(pd, "config", f); b <- before[[f]]
-         if (identical(b, NA)) { if (file.exists(fp)) { e <- read_cfg(fp)[0]; backup_cfg(fp, e, who, "undo (Simple view)"); fwrite_safe(e, fp) } }
-         else { backup_cfg(fp, b, who, "undo (Simple view)"); fwrite_safe(b, fp) } })
+       undo = function() project_guarded(pd, function() {
+         now <- fingerprints()
+         changed <- names(before)[is.na(saved) | is.na(now) | !nzchar(saved) | now != saved]
+         if (length(changed)) stop("Changes since your save in ", paste(changed, collapse = ", "), ". Review these tables before continuing.")
+         for (f in names(before)) {
+           fp <- file.path(pd, "config", f)
+           b <- before[[f]]
+           if (identical(b, NA)) {
+             if (!file.exists(fp)) next
+             b <- read_cfg(fp)[0]
+           }
+           backup_cfg(fp, b, who, "undo (Simple view)")
+           fwrite_safe(b, fp)
+         }
+       }))
 }

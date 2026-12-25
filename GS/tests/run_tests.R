@@ -6,6 +6,32 @@ source(file.path(here, "gs_pipeline.R"), chdir = TRUE)
 tmp <- file.path(tempdir(), "gs_test"); unlink(tmp, TRUE); raw <- file.path(tmp, "raw", "Proj 2024"); dir.create(raw, recursive = TRUE)
 fails <- 0L; check <- function(ok, what) { if (!isTRUE(ok)) { fails <<- fails + 1L; say("FAIL ", what, col = "red") } else say("ok   ", what, col = "green") }
 
+# GS import preview uses the same functions as the shared editor.
+local({
+  source(file.path(CORE_DIR, "metasheet.R"), local = TRUE)
+  source(file.path(CORE_DIR, "import.R"), local = TRUE)
+  source(file.path(here, "pages", "utils_setup.R"), local = TRUE)
+  preview <- function(name, x) {
+    spec <- meta_defaults(IMPORT_SPECS[[name]])
+    map <- imp_guess(names(x), spec)$field
+    prep <- imp_prepare(x, map, spec)
+    list(map = map, data = prep$x, issues = imp_check(prep, map, spec))
+  }
+  z <- preview("elevations.csv", data.table(Survey = "001", Elec = c("1", "2.5"),
+                                           Chainage = c("1.5 m", ""), Height = c("12.5 m", "bad")))
+  check(identical(unname(z$map), ELEV_COLS[1:4]) && z$data$Survey[1] == "001" &&
+          z$data$Height[1] == "12.5" && z$data$Chainage[1] == "1.5",
+        "Elevation imports match instrument headings, keep survey IDs and read metre values")
+  check(all(c("electrode", "elevation_m") %in% z$issues[severity == "warning", field]),
+        "Elevation imports warn about fractional electrode numbers and invalid heights")
+  x <- preview("electrode_status.csv", data.table(Transect = "Line A", Electrodes = c("5-8", "3;9"),
+                                                 State = c("OFF", "unknown"), `Start date` = c("2026-10-03", "bad")))
+  check(identical(unname(x$map), ELECTRODE_COLS[2:5]) && identical(x$data$Electrodes, c("5-8", "3;9")) &&
+          x$data$State[1] == "off", "Status imports preserve ranges and normalise the off setting")
+  check(all(c("status", "from") %in% x$issues[severity == "warning", field]),
+        "Status imports warn about unknown states and invalid dates")
+})
+
 # a 4-row Wenner line (1 m spacing) with settings, a copy of it, and an EarthImager subset of two rows
 row <- function(i, a, b, m, n, R, t) sprintf("%4d,USER   ,20240831,%s, %.5E,   2, 50, %.5E,LINE1    , %.5E, 0, 0, %.5E, 0, 0, %.5E, 0, 0, %.5E, 0, 0,Cmd=%d,HV=400,Cyk=2,MTime=1.2,Gain=10,Ch=1",
                                          i, t, R, 2 * pi * (m - a) * R, a, b, m, n, i)
@@ -25,11 +51,11 @@ dir.create(file.path(raw, "p3"))
 writeLines(c("xA (m),xB (m),xM (m),xN (m),Dev. Rho (%),M (mV/V),SP (mV),VMN (mV),IAB (mA),Rho (Ohm.m)",
              "0,99999,2,4,0.5,1.2,3,100,50,62.83", "2,99999,4,6,0.4,1.1,3,90,50,56.55"), file.path(raw, "p3", "pd.csv"))
 writeLines("notes", file.path(raw, "field notes.txt")); writeBin(as.raw(0:255), file.path(raw, "old.bin"))
-md5_before <- tools::md5sum(list.files(raw, full.names = TRUE))
+md5_before <- tools::md5sum(list.files(raw, full.names = TRUE, recursive = TRUE))
 
 r <- run_pipeline(list(raw_dirs = dirname(raw), project_dir = file.path(tmp, "project"), incremental = TRUE))
 s <- r$surveys
-check(identical(unname(md5_before), unname(tools::md5sum(list.files(raw, full.names = TRUE)))), "raw files unchanged")
+check(identical(md5_before, tools::md5sum(list.files(raw, full.names = TRUE, recursive = TRUE))), "raw files unchanged")
 check(nrow(r$files) == 8, "every file listed")
 local({ go <- function(w) { op <- options(ovid.workers = w); on.exit(options(op)); p <- file.path(tmp, paste0("par", w))
     invisible(capture.output(x <- run_pipeline(list(raw_dirs = dirname(raw), project_dir = p, incremental = TRUE))))
@@ -90,6 +116,65 @@ check(qc_rows(pc, "p", "S1", "agi", list(site = "Upland", acquired_date = "2020-
 qi <- data.table(meas_id = 1:4, chargeability_mv_v = c(2, -0.5, NA, 1), ip_mrad = c(NA, NA, -3, 4))
 check(identical(QC_RULES$negative_ip(qi, numeric()), 2:3) && all(c("electrode_contact", "inversion_software", "inversion_parameters", "inversion_rms_pct") %in% SURVEY_COLS),
       "negative chargeability or phase is flagged; surveys keep the reporting fields (Herring et al. 2023)")
+# Corrections must never feed back into measured values or accumulate on successive scans.
+local({
+  sid <- o$survey_id
+  folder <- file.path(tmp, "positions")
+  dir.create(file.path(folder, "config"), recursive = TRUE)
+  settings <- data.table(survey_id = sid, profile_shift_m = "10", profile_scale = "2", profile_reverse = "TRUE")
+  fwrite(settings, cfg_path(folder, "surveys"))
+  cfg <- list(raw_dirs = dirname(raw), project_dir = folder, incremental = TRUE, previews = FALSE)
+  invisible(capture.output(result <- run_pipeline(cfg)))
+  corrected <- result$meas[[sid]]
+  original <- copy(m)
+  check(all(corrected$ax == 10 + 2 * (6 - m$ax)) && identical(corrected$ax_as_read, as.numeric(m$ax)),
+        "A rescan shifts, reverses and scales survey positions and retains the instrument coordinates")
+  unchanged <- setdiff(names(m), paste0(rep(c("a", "b", "m", "n"), each = 2), c("x", "y")))
+  check(all(vapply(unchanged, function(k) identical(corrected[[k]], m[[k]]), logical(1))),
+        "Placement preserves electrode IDs, heights, measured values, geometric factors and apparent resistivity")
+  check(isTRUE(all.equal(pseudo_xy(corrected)$px, 22 - 2 * pseudo_xy(m)$px)) &&
+          isTRUE(all.equal(pseudo_xy(corrected)$pz, 2 * pseudo_xy(m)$pz)),
+        "The corrected pseudosection follows the new horizontal positions")
+  invisible(capture.output(again <- run_pipeline(cfg)))
+  check(identical(again$meas[[sid]]$ax, corrected$ax) && identical(m, original),
+        "Rebuilding twice does not compound a placement or change the input table")
+  heights <- data.table(electrode = "", distance_m = c("0", "6"), elevation_m = c("100", "106"))
+  check(identical(apply_elevations(corrected, heights)$az, apply_elevations(m, heights)$az),
+        "Height interpolation stays attached to the same electrodes")
+  inv <- file.path(tmp, "placed_inversion")
+  inversion_files(list(survey_id = sid), corrected, data.table(meas_id = integer()), inv)
+  exported <- fread(file.path(inv, "electrodes.csv"))
+  lines <- readLines(file.path(inv, paste0(sid, "_res2dinv.dat")))
+  record <- scan(text = lines[10], quiet = TRUE)
+  check(exported[electrode == 1, x] == 22 && as.numeric(lines[2]) == 2 && record[2] == 22 &&
+          abs(tail(record, 1) - m$rhoa_ohmm[1]) < 0.001,
+        "Inversion exports use corrected distances, positive spacing and the recorded resistivity")
+  bad <- function(x) inherits(try(profile_settings(list(profile_scale = x)), silent = TRUE), "try-error")
+  check(all(vapply(c("0", "-1", "Inf", "bad"), bad, logical(1))), "Invalid distance scales are refused")
+  check(identical(place_profile(m, profile_settings(list())), m), "No correction leaves all columns unchanged")
+  mapped <- copy(m)
+  for (k in c("a", "b", "m", "n")) {
+    set(mapped, j = paste0(k, "y"), value = 100 + mapped[[paste0(k, "x")]])
+    set(mapped, j = paste0(k, "x"), value = rep(50, nrow(mapped)))
+  }
+  placed <- place_profile(mapped, profile_settings(settings))
+  check(all(placed$ax == 50) && all(placed$ay == 122 - 2 * m$ax) &&
+          all(placed$a_station_m == 22 - 2 * m$ax), "Mapped profiles shift along their axis")
+  descending <- copy(m)
+  for (k in c("ax", "bx", "mx", "nx")) set(descending, j = k, value = 6 - m[[k]])
+  placed <- place_profile(descending, profile_settings(settings))
+  check(identical(apply_elevations(placed, heights)$az, apply_elevations(descending, heights)$az),
+        "Descending X coordinates retain the original electrode height order")
+  invalid <- data.table(electrode = c("2.5", "", "", ""), distance_m = c("", "1", "1", "Inf"),
+                        elevation_m = c("999", "90", "95", "100"))
+  check(identical(apply_elevations(m, invalid), m), "Fractional IDs and unusable distance pairs cannot change heights")
+  check(identical(apply_elevations(m, rbind(heights, invalid[1])), apply_elevations(m, heights)),
+        "A fractional ID cannot override valid distance heights")
+  remote <- place_profile(pd, profile_settings(settings))
+  check(identical(remote$bx, as.numeric(pd$bx)) && all(is.na(remote$b_station_m)),
+        "Remote electrodes remain remote")
+})
+
 # a rebuild redoes only the surveys an edit can change, and gives what a rebuild from scratch gives
 p0 <- file.path(tmp, "project"); cfg0 <- list(raw_dirs = dirname(raw), project_dir = p0, incremental = TRUE)
 mf <- function(p) { m <- fread(file.path(p, "output", "audit", "run_manifest.csv"), colClasses = "character"); function(k) m[key == k, value] }
@@ -133,6 +218,8 @@ local({ old <- setwd(appd); on.exit(setwd(old)); suppressWarnings(suppressMessag
 check(all(app$SETUP_TABLES$id %in% names(CONFIG_FILES)) && !anyDuplicated(app$SETUP_TABLES$id) && setequal(names(app$WB_OPEN), app$SETUP_TABLES$id) &&
       any(grepl("setup_editors(", deparse(app$server), fixed = TRUE)), "both interfaces build their table editors from one list, and the Workbench opens each on Set-up tables")
 hs <- as.character(htmltools::renderTags(app$ui)$html); hw <- as.character(suppressWarnings(htmltools::renderTags(app$wb_ui(list(QUERY_STRING = "ui=workbench")))$html))
+check(grepl('id="electrodes-import"', hw, fixed = TRUE) && !grepl('id="electrodes-import"', hs, fixed = TRUE),
+      "Electrode status can be imported from Workbench QC only")
 ids <- function(h) regmatches(h, gregexpr(' id="[^"]+"', h))[[1]]
 toolw <- vapply(Filter(function(x) inherits(x, "ovid_tool"), app$std_pages(FALSE)), `[[`, "", "value")
 # each part on its own, so a failure says which (it failed once in a full parallel run and could not be repeated)
@@ -188,9 +275,72 @@ if (!requireNamespace("xml2", quietly = TRUE)) say("skip  the Workbench server c
   selg <- function(g, c, r1, r2 = r1) list(sig = g$sig, c = as.list(c), r1 = as.list(r1), r2 = as.list(r2), ar = r1[1], ac = c[1])
   both <- function(input, output, session) { std <- app$server(input, output, session, embedded = TRUE); wb <- app$wb_server(input, output, session, std) }
   Sys.setenv(OVID_UI = "workbench")                   # the Workbench, where flags and electrodes are changed by hand (core editor.R wb_only)
+  local({
+    scratch <- tempfile(); dir.create(file.path(scratch, "config"), recursive = TRUE)
+    dest <- file.path(scratch, "config", "example.csv")
+    fwrite(data.table(note = "original"), dest)
+    testServer(app$ovid_edit_server, args = list(path = reactive(dest), reload = reactive(0)), {
+      session$flushReact()
+      editor <- session$returned
+      lock <- app$project_lock(list(project_dir = scratch))
+      tryCatch({
+        check(isFALSE(editor$replace(data.frame(note = "changed"))) && dirty() &&
+                identical(data()$note, "changed") && identical(read_cfg(dest)$note, "original") &&
+                is.null(session$userData$ovid_undo), "A refused replacement reports failure and keeps the edit on screen")
+        editor$discard()
+        session$setInputs(paste = 1)
+        session$setInputs(paste_txt = "note\nadded\nextra", map_1 = "note", imp_mode = "add")
+        session$setInputs(imp_go = 1)
+        check(dirty() && "added" %in% data()$note && identical(read_cfg(dest)$note, "original") &&
+                !file.exists(app$imp_memory_path(scratch)), "A refused paste keeps the pending rows and saves no matches")
+      }, finally = app$project_unlock(lock))
+    })
+  })
   testServer(both, {
     suppressWarnings({ do.call(session$setInputs, dvw); session$flushReact() })
     session$setInputs(wb_table = sid); d <- app$wb_load(sid); session$setInputs(wb_params = app$wb_params(d))
+    topics <- app$ref_topics(file.path(here, "docs", "GS_reference_guide.md"))
+    ref_id <- function(title) topics$id[match(title, topics$title)]
+    session$setInputs(survey = sid, ref_pick = ref_id("Geometry, arrays and pseudo-depth"))
+    check(grepl("Show on my data", output$ref_topic$html, fixed = TRUE),
+          "The geometry topic offers the selected survey as an example")
+    session$setInputs(ref_example = 1, ref_view = "Geometry")
+    check(nzchar(as.character(output$ref_plot)[1]), "The selected survey renders a geometry example")
+    session$setInputs(ref_view = "Apparent resistivity")
+    check(nzchar(as.character(output$ref_plot)[1]), "The selected survey renders a resistivity example")
+    session$setInputs(ref_pick = ref_id("Reciprocal error model (Quality control)"), ref_view = "Error model")
+    check(grepl("reciprocal pairs", output$ref_model, fixed = TRUE) && nzchar(as.character(output$ref_plot)[1]),
+          "A survey without enough pairs explains its fallback error model beside the graph")
+    session$setInputs(ref_pick = ref_id("velocity_m_ns"))
+    check(grepl("workbench", output$ref_topic$html, fixed = TRUE) &&
+            !grepl("ref_example", output$ref_topic$html, fixed = TRUE),
+          "A GPR topic retains its original Workbench link without an ERT action")
+    catalog <- data.table(survey_id = c("preview", "measured"))
+    available <- function(ids) ids == "measured"
+    check(is.null(app$gs_example_survey(catalog, "preview", available)) &&
+            is.null(app$gs_example_survey(catalog[0], NULL, available)) &&
+            identical(app$gs_example_survey(catalog, NULL, available), "measured"),
+          "Preview-only selections never silently substitute another survey")
+    repair <- app$placement_form(list(profile_scale = "bad", profile_shift_m = "-4", profile_reverse = "unknown"))
+    check(identical(repair, list(scale = "bad", shift = "-4", reverse = "")),
+          "Invalid saved placement opens for repair without discarding valid fields")
+    check(all(vapply(list("", "Inf", "NaN", "-1", "0", NULL), function(x) {
+      !is.null(app$placement_error(x, "0", "no"))
+    }, logical(1))), "Placement rejects empty, non-finite and nonpositive scales")
+    check(!is.null(app$placement_error("1", "", "no")) && !is.null(app$placement_error("1", "0", "")) &&
+            is.null(app$placement_error("1.25", "-2", "yes")), "Placement validates shift and direction independently")
+    session$setInputs(wbe_place = 1)
+    session$setInputs(wbe_scale = 0, wbe_shift = 4, wbe_reverse = "yes", wbe_place_save = 1)
+    check(!nzchar(rd("surveys")[survey_id == sid, profile_scale]), "The placement form refuses a zero scale")
+    session$setInputs(wbe_scale = 1.5, wbe_place_save = 2)
+    check(rd("surveys")[survey_id == sid, profile_scale == "1.5" && profile_shift_m == "4" &&
+                         profile_reverse == "TRUE"], "The Workbench saves placement only to the survey row")
+    session$setInputs(wbe_place = 2)
+    session$setInputs(wbe_place_reset = 1)
+    check(rd("surveys")[survey_id == sid, profile_scale == "1.5"], "Reset only changes the form before Save")
+    session$setInputs(wbe_scale = "1", wbe_shift = "0", wbe_reverse = "no", wbe_place_save = 3)
+    check(rd("surveys")[survey_id == sid, profile_scale == "1" && profile_shift_m == "0" &&
+                         profile_reverse == "FALSE"], "Saving original positions clears all three corrections")
     g <- wb$grid(); st <- function(p, r) wb$grid()$states[[p]]$state[r]
     check(!session$isClosed() && identical(wb$E, std$E) && g$n == 4 && all(g$states[["rho_a (ohm-m)"]]$state == "flag") && st("A", 2) == "flag" && st("A", 1) == "",
           "the Workbench runs on the Standard server: a survey's measurements in the grid, the site rule's flags on rho_a and the manual flag on the whole measurement")
@@ -271,8 +421,16 @@ local({                                                               # the Arch
 local({                                                               # long tables (core/longtable.R): 100,000 rows, a screen at a time
   source(file.path(CORE_DIR, "longtable.R"), local = TRUE)
   big <- data.table(id = seq_len(1e5), x = round(stats::runif(1e5), 3), note = sample(c("a", "b", ""), 1e5, TRUE))
-  t0 <- Sys.time(); w <- ovid_long_table(big, selection = "single"); dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
+  survey_page <- readLines(file.path(here, "pages", "survey.R"))
+  check(any(grepl("ovid_long_table(p[, .(`#` = meas_id", survey_page, fixed = TRUE)),
+        "Survey measurements use the searchable continuous table")
+  t0 <- Sys.time()
+  w <- ovid_long_table(big, height = "520px", dom = "fti", selection = "single")
+  dt <- as.numeric(difftime(Sys.time(), t0, units = "secs"))
   o <- w$x$options
+  check(any(vapply(w$dependencies, function(d) identical(d$name, "ovid-long-table") &&
+          grepl("height:28px", d$head, fixed = TRUE), logical(1))),
+        "The 28 px style is a Shiny dependency so redraws keep the same row height")
   check(dt < 10 && isTRUE(o$deferRender) && identical(o$scroller$rowHeight, 28L) && nzchar(o$scrollY) && !grepl("p", o$dom) &&
         any(vapply(w$dependencies, function(d) grepl("Scroller", d$name, ignore.case = TRUE), NA)),
         "a long table of 100,000 rows: rows of 28 px drawn a screen at a time, no pages, a fixed heading")
@@ -313,6 +471,11 @@ local({                                                               # the Home
   f2 <- survey_figures(s2, r$stats, tr)
   check(f2[survey_id == s2$survey_id[1]]$project == "P1" && f2[survey_id == s2$survey_id[1]]$placed && !any(f2[survey_id != s2$survey_id[1]]$placed),
         "a project people set wins over the folder; a survey is placed only when its transect has a start point")
+  lines <- data.table(n_electrodes = 48L, spacing_m = 1, array = "wenner",
+                      profile_shift_m = c("", "0", "5", "0"), profile_reverse = c("", "FALSE", "FALSE", "TRUE"))
+  labels <- electrode_layout(lines)
+  check(labels[1] == labels[2] && uniqueN(labels) == 3,
+        "Compare keeps the default layout but distinguishes shifted and reversed lines")
   a <- data.table(name = "A", layout = "48 electrodes at 1 m, wenner", kept_pct = 99, contact_ohm = 1700)
   b <- copy(a)[, name := "B"]; c2 <- copy(a)[, `:=`(name = "C", kept_pct = 2.8, contact_ohm = 19500)]; d2 <- copy(a)[, `:=`(name = "D", layout = "24 electrodes at 2 m")]
   check(stack_comparable(a, b)$ok && !stack_comparable(a, c2)$ok && grepl("C: 2.8 % kept; contact 19.5 kohm", stack_comparable(a, c2)$why) &&

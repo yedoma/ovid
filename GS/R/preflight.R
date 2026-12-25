@@ -4,8 +4,17 @@
 setup_check <- function(cfg) {
   chk <- check_collector(c("level", "area", "item", "problem", "fix")); add <- chk$add
   check_folders(add, cfg$raw_dirs, cfg$project_dir, "Folders")
-  cfgs <- tryCatch(load_configs(cfg), error = function(e) { add("error", "Set-up tables", "", conditionMessage(e), "Fix or remove the file named."); NULL })
+  cfgs <- tryCatch(read_configs(cfg), error = function(e) {
+    add("error", "Set-up tables", "", conditionMessage(e), "Fix or remove the file named.")
+    NULL
+  })
   if (is.null(cfgs)) return(chk$result())
+  for (i in seq_len(nrow(cfgs$surveys))) {
+    row <- cfgs$surveys[i]
+    tryCatch(profile_settings(row), error = function(e) {
+      add("error", "Survey placement", row$survey_id, conditionMessage(e), "Check the profile fields in surveys.csv.")
+    })
+  }
   fr <- cfgs$file_rules
   for (i in which(bad_regex(fr$pattern))) add("error", "File rules", fr$pattern[i], "Not a valid pattern; this rule never matches.", "Fix the pattern in file_rules.csv.")
   sv <- cfgs$surveys
@@ -17,6 +26,9 @@ setup_check <- function(cfg) {
   st <- cfgs$sites
   for (v in intersect(c("latitude", "longitude"), names(st))) for (i in which(bad_number(st[[v]]))) add("error", "Sites", st$site[i], paste0(v, " '", st[[v]][i], "' is not a number."), "Use decimal degrees.")
   el <- cfgs$elevations
+  ids <- suppressWarnings(as.numeric(el$electrode))
+  for (i in which(is.finite(ids) & (ids <= 0 | ids != floor(ids))))
+    add("error", "Elevations", el$survey_id[i], "An invalid electrode number is ignored.", "Use a positive whole number.")
   for (v in intersect(c("electrode", "distance_m", "elevation_m"), names(el))) for (i in which(bad_number(el[[v]]))) add("error", "Elevations", el$survey_id[i], paste0(v, " '", el[[v]][i], "' is not a number; the row is ignored."), "Fix the value.")
   for (p in setdiff(cfg$qc_profiles, c(cfgs$qc$profile, "none"))) add("error", "QC profiles", p, "This profile is selected but is not in qc_profiles.csv.", "Add it, or pick another profile.")
   cp <- trim(cfg$catalogue_profile %||% "")

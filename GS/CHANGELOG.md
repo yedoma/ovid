@@ -7,6 +7,45 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (Workbench profile placement, 2026-12-17)**
+
+- Opening a project without radar tracks no longer raises a GPS lookup warning.
+- Repair invalid saved settings in the placement dialog. Each invalid field has guidance. Use original positions resets the form before saving.
+- **Output changes:** None until you save and rescan. The editor checks for changes to the saved table before replacing it.
+
+**Fixed (elevation checks and QC, 2026-12-16)**
+
+- Workbench QC accepts electrode status files. Survey Find retains selection when the filter is cleared.
+- **Output changes:** Descending profiles keep heights with their original electrodes. Invalid electrode IDs no longer select a different electrode. Interpolation skips invalid distances and needs two distinct positions.
+
+**Added (profile placement, 2026-12-16)**
+
+- In Workbench, Edit data, shift, reverse or scale a survey and rescan. Each scan starts from instrument positions.
+- **Output changes:** Corrected surveys carry the original horizontal coordinates alongside the new positions.
+  Plots, spacing, pseudo-depth and inversion exports follow the placement. Heights, geometric factors, resistance
+  and apparent resistivity retain their recorded values. Existing projects default to no correction.
+
+**Added (electrode imports and survey examples, 2026-12-16)**
+
+- Electrode imports now recognise heights, distances, identifiers, ranges, status and date headings.
+- Reference can display the selected survey's geometry, resistivity, distribution, error model and other recorded channels.
+- **Output changes:** No changes to saved measurements. The import preview checks types before a user accepts a table.
+
+**Changed (Survey data, 2026-12-16)**
+
+- Survey measurements now scroll continuously. Find searches all measurements.
+- **Output changes:** None. The exported data is unchanged.
+
+**Fixed (Simple edits, 2026-12-16)**
+
+- Simple checks project destinations before saving and undoing edits.
+- **Output changes:** None for ordinary projects. A link into raw data stops the write.
+
+**Fixed (project table writes, 2026-12-16)**
+
+- Checked project edits before writing through linked folders. GS reads missing settings as defaults when browsing.
+- **Output changes:** None for ordinary projects. An unsafe destination stops the edit before writing.
+
 **Fixed: opening a catalogue again never replaces the copy already there (2026-11-03; GS 0.6.0).** Importing a catalogue
 zip removed an earlier import of the same name, with its saved edits. A zip is now checked (no path outside it, a
 catalogue in it), unpacked and laid out in a staging folder, and only a complete copy is put in place; a second import of

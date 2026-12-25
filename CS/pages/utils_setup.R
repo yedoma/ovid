@@ -50,8 +50,8 @@ update_settings <- function(x) {
 hist_log <- function(pd) { f <- file.path(pd, "config", "history", "change_log.csv"); if (!file.exists(f)) return(data.table())
   # safe: a history that cannot be read lists nothing
   d <- tryCatch(fread(file = f, colClasses = "character", na.strings = NULL), error = function(e) data.table()); d[order(-seq_len(.N))] }
-hist_restore <- function(pd, r, who = "") {
+hist_restore <- function(pd, r, who = "") project_guarded(pd, function() {
   tb <- sub(" \\(.*$", "", r$table); cur <- file.path(pd, "config", tb); bk <- file.path(pd, "config", "history", r$backup)
   if (!file.exists(bk)) return(FALSE)
   old <- as.data.frame(read_cfg(bk)); log_change(cur, old, who, "restored"); file.copy(bk, cur, overwrite = TRUE)
-}
+})

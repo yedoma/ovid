@@ -3,10 +3,17 @@
 # variables (input, output, session, pd, outs, E, rv, ...). Keep the order in app.R: later pages may use earlier ones.
 
   # ---- Export ---------------------------------------------------------------
-  output$xp_empty <- renderUI(if (is.null(outs())) empty_msg())
+  xp_period <- reactive({ o <- outs(); if (!is.null(o) && nrow(o$stations)) cs_station_dates(o$stations)$period })
+  output$xp_empty <- renderUI({
+    if (is.null(outs())) return(empty_msg())
+    if (is.null(xp_period())) div(class = "warnline",
+      p("No complete date range was found. Check station dates or export all available records for the selected tables."),
+      checkboxInput("xp_undated_all", "Export all dates and ignore the period below", FALSE))
+  })
   observe({ o <- outs(); req(o, nrow(o$stations) > 0); ch <- setNames(st_value(o), st_label(o))
     updateSelectizeInput(session, "xp_keys", choices = ch, selected = intersect(isolate(input$xp_keys), ch))
-    r <- as.Date(range(c(o$stations$first, o$stations$last))); updateDateRangeInput(session, "xp_dates", start = r[1], end = r[2], min = r[1], max = r[2]) })
+    r <- xp_period(); if (is.null(r)) return()
+    updateDateRangeInput(session, "xp_dates", start = r[1], end = r[2], min = r[1], max = r[2]) })
   observeEvent(input$xp_all, { o <- outs(); req(o); updateSelectizeInput(session, "xp_keys", selected = st_value(o)) })
   observeEvent(input$xp_none, updateSelectizeInput(session, "xp_keys", selected = character()))
   output$xp_size <- renderUI({ o <- outs(); k <- input$xp_keys; if (is.null(o) || !length(k)) return(span(class = "dim", "Pick at least one station table."))
@@ -14,7 +21,10 @@
   output$xp_dl <- downloadHandler(filename = function() paste0("campbell_export_", Sys.Date(), ".zip"), contentType = "application/zip",
     content = function(file) { k <- input$xp_keys; validate(need(length(k) > 0, "Pick at least one station table.")); o <- outs()
       keys <- rbindlist(lapply(strsplit(k, "|||", fixed = TRUE), function(z) data.table(station = z[1], stream = z[2])))
-      r <- as.Date(range(c(o$stations$first, o$stations$last))); full <- identical(as.Date(input$xp_dates), r)
+      r <- xp_period()
+      if (is.null(r)) validate(need(isTRUE(input$xp_undated_all), "Confirm that you want all dates."))
+      else validate(need(length(input$xp_dates) == 2L && !anyNA(input$xp_dates) && input$xp_dates[1] <= input$xp_dates[2], "Choose a valid start and end date."))
+      full <- is.null(r) || identical(as.Date(input$xp_dates), r)
       withProgress(message = "Building export", value = 0, build_export(pd(), keys, file, from = if (full) NULL else input$xp_dates[1], to = if (full) NULL else input$xp_dates[2],
         flags = "flags" %in% input$xp_opts, flag_scheme = input$xp_scheme %||% "wmo",
         out_offset = suppressWarnings(as.numeric(input$xp_tz %||% "")), unzoned_offset = suppressWarnings(as.numeric(input$xp_uz %||% "")), summaries = "summaries" %in% input$xp_opts, report = "report" %in% input$xp_opts, formats = input$xp_rep %||% character(),

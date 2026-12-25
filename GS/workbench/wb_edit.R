@@ -71,7 +71,7 @@ wb_edit_server <- function(input, output, session, ctx) {
     paste0(ctx$part()$label, " \u00b7 ", length(s$ids), if (length(s$ids) == 1) " measurement" else " measurements", " (#", wb_ids_text(s$ids), ")"))
   why_ok <- function(id) if (!nzchar(trim(input[[id]] %||% ""))) { ovid_field_error(id, "Give a reason; it goes in the audit trail."); FALSE } else TRUE
   note <- function(...) div(class = "wb-p", style = "color:var(--wb-fg2)", ...)
-  tab <- function(k) { d <- E[[k]]$data(); if (is.null(d)) load_configs(CFG)[[k]] else as.data.table(d) }
+  tab <- function(k) { d <- E[[k]]$data(); if (is.null(d)) read_configs(CFG)[[k]] else as.data.table(d) }
 
   # flag by hand
   fl_ids <- reactive({ s <- ctx$sel(); req(s); setdiff(s$ids, wb_flagged_by_hand(tab("manual"), ctx$key(), ctx$dat())) })

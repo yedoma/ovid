@@ -3,7 +3,7 @@
 #   Rscript core/tests/test_import.R      (exit status 1 if anything fails)
 suppressMessages(library(data.table))
 CORE_DIR <- local({ a <- grep("^--file=", commandArgs(FALSE), value = TRUE); if (length(a)) dirname(dirname(normalizePath(sub("^--file=", "", a[1])))) else "core" })
-for (.f in c("util", "convert", "audit", "config", "calibration", "table_rules", "metasheet", "import", "deployments")) source(file.path(CORE_DIR, paste0(.f, ".R")))
+for (.f in c("util", "convert", "audit", "config", "cache", "manifest", "projects", "calibration", "table_rules", "metasheet", "import", "deployments")) source(file.path(CORE_DIR, paste0(.f, ".R")))
 RES <- new.env(); RES$ok <- 0L; RES$fail <- character()
 check <- function(what, cond) { if (isTRUE(cond)) { RES$ok <- RES$ok + 1L; cat("  ok   ", what, "\n") } else { RES$fail <- c(RES$fail, what); cat("  FAIL ", what, "\n") } }
 tmp <- tempfile("imp"); dir.create(tmp)
@@ -110,6 +110,17 @@ r <- imp_guess(c("Instr. ID", "Hole", "Notes"), spec, memory = mem); check("what
 pd <- tempfile(); check("the memory is saved per project and table and read back", { imp_memory_put(pd, "deployments", c("Instr. ID", "Weather"), c("serial", "")); imp_memory_put(pd, "other", "Hole", "station"); m <- imp_memory_get(pd, "deployments"); nrow(m) == 1 && m$field == "serial" })
 check("saving the memory again replaces the old match for that heading", { imp_memory_put(pd, "deployments", "Instr. ID", "station"); m <- imp_memory_get(pd, "deployments"); nrow(m) == 1 && m$field == "station" })
 
+local({
+  protected <- tempfile(); scratch <- tempfile()
+  dir.create(protected); dir.create(scratch)
+  previous <- get0("CFG")
+  on.exit(if (is.null(previous)) rm("CFG", envir = .GlobalEnv) else assign("CFG", previous, .GlobalEnv))
+  assign("CFG", list(raw_dirs = protected), .GlobalEnv)
+  if (file.symlink(protected, file.path(scratch, "config")))
+    check("remembered headings cannot write through a link into inputs",
+          isFALSE(imp_memory_put(scratch, "other", "Hole", "station")) &&
+          !length(list.files(protected, all.files = TRUE, no.. = TRUE)))
+})
 cat("dates\n")
 d <- imp_dates(c("2024-05-01", "2024-5-1", "2024-05-01 14:30", "2024-05-01T14:30:15", "2019", "2019-06", "Sept 2024", ""))
 check("ISO dates, times, a year, a year and month and a month name are kept (the apps read them)", identical(d$value, c("2024-05-01", "2024-05-01", "2024-05-01 14:30", "2024-05-01 14:30:15", "2019", "2019-06", "Sept 2024", "")) && !any(d$bad))

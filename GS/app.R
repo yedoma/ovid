@@ -81,7 +81,6 @@ source(file.path(APP_DIR, "pages", "ui.R"), local = TRUE)   # GS/pages/ui.R: the
 # embedded = TRUE: running inside the Workbench (workbench/wb_gs.R), which shows these pages in its own frame and gets the
 # set-up table editors, the catalogue and the rebuild state returned at the end.
 server <- function(input, output, session, embedded = FALSE) {
-  reference_server(input, output, session, "GS", REF_GO)        # core reference.R
   convert_server(input, output)                                             # core convert_page.R
   time_zone_server(input, on_change = function(z) CFG$base_offset_h <<- z)   # Settings > Time zone (core shell.R)
   colours_server(input, output, "GS")                                       # Settings > Colours (core shell.R)
@@ -100,8 +99,15 @@ server <- function(input, output, session, embedded = FALSE) {
   stamps <- reactivePoll(2000, session, function() paste(cfg_mtime(PROJECT), run_mtime(PROJECT)), function() c(cfg = cfg_mtime(PROJECT), run = run_mtime(PROJECT)))
   stale <- reactive({ s <- stamps(); s[["cfg"]] > s[["run"]] + 1 })           # set-up saved after the last rebuild
   # a table saved on Set-up tables (or by the Workbench): what the pages show from it is read again
-  mark <- function() { cf <- load_configs(CFG); qc(cf$qc); ELEV(cf$elevations); transects(cf$transects); eo_tick(eo_tick() + 1); cat_s(load_catalogue()) }
-  observeEvent(rv$tick, { cat_s(load_catalogue()); qc(load_configs(CFG)$qc) }, ignoreInit = TRUE)
+  mark <- function() {
+    cf <- read_configs(CFG)
+    qc(cf$qc)
+    ELEV(cf$elevations)
+    transects(cf$transects)
+    eo_tick(eo_tick() + 1)
+    cat_s(load_catalogue())
+  }
+  observeEvent(rv$tick, { cat_s(load_catalogue()); qc(read_configs(CFG)$qc) }, ignoreInit = TRUE)
   # Browse: the system's folder picker (Finder, Explorer) or the in-app folder browser (Ovid/files.R)
   ovid_browse(input, output, session, c("set_raw", "set_project", "gpr_dirs"), add = c("set_raw", "gpr_dirs"), places = function() c(Project = HOME_PROJECT))
   settings_autosave(c("set_raw", "set_project"), keys = c(set_raw = "raw_dirs", set_project = "project_dir"), save = function() {   # core editor.R: the folders saved when changed; the catalogue switches at the next rebuild
@@ -114,6 +120,7 @@ server <- function(input, output, session, embedded = FALSE) {
   source(file.path(APP_DIR, "pages", "survey.R"), local = TRUE)
   source(file.path(APP_DIR, "pages", "quality_control.R"), local = TRUE)
   source(file.path(APP_DIR, "pages", "map_and_transects.R"), local = TRUE)
+  example_topics <- reference_server(input, output, session, "GS", REF_GO, example_ui = example_ui)
   open_survey <- function(sid) { updateSelectInput(session, "survey", selected = sid); nav_select("nav", "Survey", session = session) }
   open_import <- function() { nav_select("nav", "Setup", session = session); nav_select("setup_tab", "transects", session = session) }   # transects.csv's Import
   # safe: an output of the last scan, only shown

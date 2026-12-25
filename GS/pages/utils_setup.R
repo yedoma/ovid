@@ -61,4 +61,27 @@ TRANSECT_FIELDS <- data.table(
               "length|line length|length m", "spacing|electrode spacing|a spacing|spacing m", "electrodes|number of electrodes|n electrodes|nel", "note|remarks|comments|comment|description"),
   show    = "TRUE",
   identifies = c("TRUE", rep("FALSE", 10)))
-IMPORT_SPECS <- c(get0("IMPORT_SPECS", ifnotfound = list()), list("transects.csv" = TRANSECT_FIELDS))
+# Height rows identify one position by number or distance. Status rows may instead use a range like 5-8.
+ELEVATION_FIELDS <- data.table(
+  field = ELEV_COLS,
+  label = c("Survey ID", "Electrode number", "Distance (m)", "Elevation (m)", "Source", "Author"),
+  type = c("text", "integer", "number", "number", "text", "text"),
+  unit = c("", "", "m", "m", "", ""),
+  aliases = c("survey|survey name", "electrode|electrode no|elec|e", "distance|dist|chainage|x|s",
+              "elevation|elev|height|z|z m", "source file|filename", "entered by|operator"),
+  identifies = c("TRUE", "TRUE", "TRUE", "FALSE", "FALSE", "FALSE")
+)
+ELECTRODE_STATUS_FIELDS <- data.table(
+  field = ELECTRODE_COLS,
+  label = c("Survey ID", "Transect ID", "Electrodes", "Status", "From", "To", "Reason", "Author"),
+  type = c("text", "text", "text", "choice", "date", "date", "text", "text"),
+  choices = c("", "", "", "off", "", "", "", ""),
+  aliases = c("survey", "transect|line id", "electrode number|electrode range|elec", "state",
+              "start date|from date", "end date|to date", "notes|comment", "entered by|operator"),
+  identifies = c("FALSE", "FALSE", "TRUE", "FALSE", "TRUE", "TRUE", "FALSE", "FALSE")
+)
+IMPORT_SPECS <- c(get0("IMPORT_SPECS", ifnotfound = list()), list(
+  "transects.csv" = TRANSECT_FIELDS,
+  "elevations.csv" = ELEVATION_FIELDS,
+  "electrode_status.csv" = ELECTRODE_STATUS_FIELDS
+))

@@ -101,13 +101,29 @@ read_hobo_binary_header <- function(path) { id <- hobo_bin_identity(path)       
        offset_hours = id$offset_hours, size = id$size)
 }
 
-# A U20 or U20L .hobo with no CSV export: its records read directly (core hobo.R), in kPa and degrees C.
-read_hobo_decoded <- function(path, header_only = FALSE) { meta <- read_hobo_binary_header(path); meta$format <- "hobo_decoded"
-  meta$units <- c(pres = "kPa", temp = "\u00b0C", ec = NA_character_); if (header_only) return(list(meta = meta))
-  d <- hobo_decode(path); if (is.null(d) || !nrow(d)) stop("no records could be read from this .hobo file")
+# Pressure and conductivity loggers without a CSV use their own calibration in core/hobo.R.
+WLR_HOBO_MODELS <- paste(HOBO_DECODE_MODELS, "U24-001", sep = "|")
+read_hobo_decoded <- function(path, header_only = FALSE) {
+  meta <- read_hobo_binary_header(path)
+  meta$format <- "hobo_decoded"
+  conductivity <- grepl("U24-001", meta$model)
+  meta$units <- c(pres = if (conductivity) NA_character_ else "kPa", temp = "\u00b0C",
+                  ec = if (conductivity) "uS/cm" else NA_character_)
+  if (header_only) return(list(meta = meta))
+  d <- if (conductivity) hobo_decode_more(path) else hobo_decode(path)
+  if (is.null(d) || !nrow(d)) stop("no records could be read from this .hobo file")
+  if (conductivity && (!all(is.finite(d$ec_low_us)) || !all(is.finite(d$ec_full_us)) ||
+                       !all(is.finite(d$temp_c)))) {
+    stop("Incomplete U24 calibration. Export the file from HOBOware.")
+  }
   off <- attr(d, "utc_offset_h") %||% NA_real_; if (is.na(off)) off <- meta$offset_hours %||% NA_real_   # the file's own offset first (its zone name may be one parse_offset does not know)
   meta$offset_hours <- off
-  out <- data.table(TIMESTAMP = to_base(d$TIMESTAMP, off), pres = d$pres_kpa, temp = d$temp_c)
+  stamp <- to_base(d$TIMESTAMP, off)
+  out <- if (conductivity) {
+    data.table(TIMESTAMP = stamp, ec_low = d$ec_low_us, ec_full = d$ec_full_us, temp = d$temp_c)
+  } else {
+    data.table(TIMESTAMP = stamp, pres = d$pres_kpa, temp = d$temp_c)
+  }
   meta <- c(meta, list(interval_s = attr(d, "interval_s"), first = min(out$TIMESTAMP), last = max(out$TIMESTAMP), rows = nrow(out)))
   list(meta = meta, data = out, events = empty_events()) }
 

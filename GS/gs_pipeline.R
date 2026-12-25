@@ -97,7 +97,16 @@ run_pipeline_steps <- function(cfg = CFG) {
   say("[3/6] Reading survey files", col = "accent")
   b <- build_surveys(files, cfg)
   a <- attach_companions(b$surveys, files, b$meas)
-  # measurements are written as read; elevations people added are applied when they are viewed or exported, and to the summary here
+  # Always start from the decoded instrument data, including on an incremental rebuild.
+  for (sid in intersect(names(a$meas), cfgs$surveys$survey_id)) {
+    row <- cfgs$surveys[survey_id == sid]
+    if (nrow(row) != 1L && any(nzchar(unlist(row[, ..PROFILE_FIELDS])))) {
+      stop("More than one set of profile settings for ", sid)
+    }
+    a$meas[[sid]] <- tryCatch(place_profile(a$meas[[sid]], profile_settings(row)),
+                              error = function(e) stop(sid, ": ", conditionMessage(e)))
+  }
+  # Elevations apply to the summary and to views and exports.
   geo <- a$meas; for (sid in intersect(names(geo), cfgs$elevations$survey_id)) geo[[sid]] <- apply_elevations(geo[[sid]], cfgs$elevations[survey_id == sid])
   surveys <- geometry_summary(a$surveys, geo)
   surveys <- survey_zones(surveys, cfgs$timezones, cfg$base_offset_h %||% NA_real_)   # which zone each instrument clock was in (Ovid/timezones.R)

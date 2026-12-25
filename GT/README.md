@@ -30,6 +30,10 @@ Ingests ground temperature logger files (RBR, GeoPrecision, HOBO, EM50, Campbell
   the same set-up tables as Plot and explore; the pipeline applies them on the next run. Open it with **Workbench** in the title
   bar or `?ui=workbench` in the address; **Standard** in its title bar goes back.
 
+In Simple, open Edit and choose a site under Sensor depths. Copy fills the boxes for review.
+To update several sites, select each additional site with the same active model and sensor count.
+Review the proposed changes before saving. Undo checks all affected tables and stops if a newer edit would be lost.
+
 ## More detail
 
 <details>

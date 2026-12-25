@@ -5,6 +5,17 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (Simple depth editor and Undo, 2026-12-17)**
+
+- Bulk depth changes require explicit selection and matching active models and sensor counts. Copy uses the number of editable rows.
+- Undo checks for pending edits, project changes and newer saved versions before restoring tables. It refreshes the editor after success.
+- **Output changes:** None. The calculations are unchanged.
+
+**Fixed (Simple edits, 2026-12-16)**
+
+- Simple checks project destinations before saving and undoing edits.
+- **Output changes:** None for ordinary projects. A link into raw data stops the write.
+
 **Changed: the active layer's evidence (2026-11-03).** date_alt is the day of the evidence for the value given (for a lower
 bound from a day thawed below the deepest sensor, that day), and alt_evidence says which evidence it is. A permafrost
 year with only below-sensor days now gives that lower bound instead of "no thaw found". **Output changes:** active_layer.csv

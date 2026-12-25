@@ -15,6 +15,11 @@ ovid_long_table <- function(d, ..., height = "60vh", dom = "fti", options = list
                                                       columnDefs = (if (exists("ovid_right_defs", mode = "function")) ovid_right_defs(d)) %||% list(),   # numbers right-aligned (table.R)
                                                       scroller = list(rowHeight = OVID_ROW_PX, displayBuffer = 6), pageLength = 50,
                                                       language = list(info = "Rows _START_ to _END_ of _TOTAL_", infoFiltered = "(found in _MAX_)")), options))
-  htmlwidgets::prependContent(w, htmltools::tags$style(htmltools::HTML(sprintf(
-    "table.d-long tbody td{height:%dpx;max-height:%dpx;padding-top:0;padding-bottom:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:28em}", OVID_ROW_PX, OVID_ROW_PX))))
+  # Shiny ignores prepended widget content. Load the rule once, before Scroller draws.
+  css <- sprintf(paste0("table.dataTable.d-long tbody td{box-sizing:border-box;height:%dpx;max-height:%dpx;",
+                        "padding-top:0!important;padding-bottom:0!important;white-space:nowrap;",
+                        "overflow:hidden;text-overflow:ellipsis;max-width:28em}"), OVID_ROW_PX, OVID_ROW_PX)
+  w$dependencies <- c(w$dependencies, list(htmltools::htmlDependency(
+    "ovid-long-table", "1.0.0", src = c(href = "."), head = paste0("<style>", css, "</style>"))))
+  w
 }

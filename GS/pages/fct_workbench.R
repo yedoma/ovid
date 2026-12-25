@@ -9,6 +9,7 @@ ELECTRODE_COL <- c(A = "#d7191c", B = "#fdae61", M = "#2c7bb6", N = "#abd9e9")  
 # Each electrode's distance along the line, measured the way pseudo_xy() measures the points (x, or the distance from the
 # first A electrode on an x/y line).
 electrode_dist <- function(d) {
+  if ("a_station_m" %in% names(d)) return(electrodes_of(d)[, .(electrode, dist = station_m)])
   e <- rbindlist(lapply(c("a", "b", "m", "n"), function(k) d[, .(electrode = get(k), x = get(paste0(k, "x")), y = get(paste0(k, "y")))]))
   e <- unique(e[!is.na(electrode) & electrode > 0 & is.finite(x)], by = "electrode")
   if (!nrow(e)) return(data.table(electrode = integer(), dist = numeric()))

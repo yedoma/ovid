@@ -5,6 +5,21 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Added (clock warning, 2026-12-17)**
+
+- Home and Raw files list used downloads with multiple readings at one timestamp after a scan. The saved file view preserves midnight dates.
+- **Output changes:** None. The warning uses the saved file list and leaves times and readings unchanged.
+
+**Fixed (Simple edits, 2026-12-16)**
+
+- Simple checks project destinations before saving and undoing edits.
+- **Output changes:** None for ordinary projects. A link into raw data stops the write.
+
+**Added (U24-001 conductivity, 2026-12-16)**
+
+- WLR reads both conductivity ranges and temperature with the shared decoder. A partial CSV takes precedence only for complete rows at matching times.
+- **Output changes:** Previously skipped U24-001 files can now contribute conductivity and temperature records.
+
 **Fixed: a Rescan that stops to ask the time zone (2026-11-03).** After the answer it goes on with the same files and its
 own completion message (it ran a plain run before). A cancelled run's message now says what happened to the output.
 The grouping preview reads site files without writing a cache in the project. **Output changes:** none.

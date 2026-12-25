@@ -15,6 +15,10 @@ Ingests HOBO and Solinst water level logger files, stitches each logger into one
 | dGPS survey exports (`.csv`) | Run and site reports |
 |  | Audit trail |
 
+When no matching CSV is present, WLR reads U20 and U20L pressure files and U24-001 conductivity files directly.
+The U24 reader retains both conductivity ranges in uS/cm and temperature in degrees Celsius. It supplies no pressure.
+Temperature-only U12 and TidbiT files belong in GT. Complete CSV rows take priority at matching U24 timestamps. Gaps and incomplete rows retain decoded readings.
+
 ## Open it
 
 - **Mac:** double-click `Open WLR (Mac).command` in the Ovid_Apps folder. The first time, right-click > Open if macOS warns.
@@ -90,7 +94,7 @@ raw/baro/2025/            barologgers for 2025
 <summary><b>What a run does</b></summary>
 
 1. Finds every file, reads its serial, zone and units, pairs `.hobo` with its HOBOware CSV and `.xle` with its Solinst CSV, and marks byte-identical copies.
-2. Reads the workbook (without one the run still completes, but only deployments set by hand on Deployment history are built). Older Levelogger `.xle` files in Latin-1 are read too. A `.hobo` is only read through its HOBOware CSV: use Bulk Export in HOBOware Pro for many files. Serials with and without a Solinst prefix (72028253 / 2028253) are treated as one logger.
+2. Reads the workbook (without one the run still completes, but only deployments set by hand on Deployment history are built). Older Levelogger `.xle` files in Latin-1 are read too. WLR reads U20, U20L and U24-001 binaries directly. Use HOBOware Bulk Export for other water loggers. Serials with and without a Solinst prefix (72028253 / 2028253) are treated as one logger.
 3. Stitches every file of a serial, from every year, into one record in kPa (Solinst LEVEL in m × the adjustable kPa-per-m factor). Repeat downloads are kept once; where files disagree, the newest download wins and the other value is audited.
 4. Splits each record into deployments: a serial at a site for a year, from the logger's previous visit to this year's visit. A year without a visit date ends mid-September (flagged as estimated). Dates, sites and hang lengths can be corrected without touching the workbook.
 5. Joins barologgers into **stations**: every barologger that sat at one place (Settings table on Barometric > Baro stations across years) is stitched into one series across all years, the newer instrument winning where two overlap, and each seam is listed with its pressure difference.
@@ -140,7 +144,7 @@ All time stamps are UTC-7 without daylight saving. Files that state a zone (HOBO
 | `wlr_pipeline.R` | settings (`CFG`) and `run_pipeline()` |
 | `app.R` | the Shiny app |
 | `Ovid_WLR.bat`, `Make_Portable.bat`, `launcher/run_app.R` | Windows launcher, private package library, portable copy |
-| `R/readers.R` | HOBOware CSV, `.hobo` identity, Solinst `.xle` and CSV readers |
+| `R/readers.R` | HOBOware CSV, `.hobo` identity and supported binary records, Solinst `.xle` and CSV readers |
 | `R/discover.R` | file discovery, pairing, duplicates, file sorting rules |
 | `R/metadata.R` | workbook reader, deployments |
 | `R/stitch.R` | one record per serial, clock corrections |

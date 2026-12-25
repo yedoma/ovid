@@ -28,7 +28,7 @@ The same project, data and edits in three views, switched at the top (**Simple**
 
 <figure><img src="img/guide/wlr_ht_01.png" alt="Run and Bring in files" style="width:100%"></figure>
 
-1. Copy the files into the year folder of a data folder (`2025/`, or `baro/2025/` for barologgers). U20 and U20L .hobo files are read as they are; for other HOBO models, export the CSV from HOBOware beside the .hobo.
+1. Copy the files into the year folder of a data folder (`2025/`, or `baro/2025/` for barologgers). U20, U20L and U24-001 .hobo files are read as they are. For other water logger models, export the CSV from HOBOware beside the .hobo.
 2. Press **Run** (1).
 
 **Result:** Only loggers whose files or set-up changed are read and drawn again; the rest are reused from the last run. A logger's downloads from several years are joined into one record, then split into deployments.

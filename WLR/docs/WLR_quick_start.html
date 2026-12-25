@@ -93,12 +93,12 @@ main figcaption b{color:#fff;font-weight:650;margin-right:4px}
 </style>
 </head>
 <body><main>
-<header class="head"><p class="kicker">ovid · WLR · Quick start</p><h1>Quick start</h1><p class="lede">Water level loggers (HOBO and Solinst), from raw downloads to water above the sensor, water elevation and checked records for each site.</p><p class="meta"><span>WLR 0.12.0</span><span>28 October 2026</span><span>Figures: constructed example, not field data</span></p></header>
+<header class="head"><p class="kicker">ovid · WLR · Quick start</p><h1>Quick start</h1><p class="lede">Water level loggers (HOBO and Solinst), from raw downloads to water above the sensor, water elevation and checked records for each site.</p><p class="meta"><span>WLR 0.13.0</span><span>16 December 2026</span><span>Figures: constructed example, not field data</span></p></header>
 <div class="intro"></div>
 <section class="task">
 <h2>Before you start</h2>
 <ul>
-<li><strong class="lead">Raw files.</strong> Put each year's downloads in a year folder and the barologgers in <code>baro/&lt;year&gt;</code>: <code>raw/2025/…</code>, <code>raw/baro/2025/…</code>. U20 and U20L <code>.hobo</code> files and Solinst <code>.xle</code> files are read as they are; for other HOBO models, keep the HOBOware CSV export beside the <code>.hobo</code>. Raw files are never changed.</li>
+<li><strong class="lead">Raw files.</strong> Put each year's downloads in a year folder and the barologgers in <code>baro/&lt;year&gt;</code>: <code>raw/2025/…</code>, <code>raw/baro/2025/…</code>. U20, U20L and U24-001 <code>.hobo</code> files and Solinst <code>.xle</code> files are read as they are. For other water logger models, keep the HOBOware CSV export beside the <code>.hobo</code>. Raw files are never changed.</li>
 <li><strong class="lead">Optional.</strong> The WL_Metadata workbook (sites, hang lengths, visit dates) in the project's <code>metadata/</code> folder, and dGPS survey exports in <code>dgps/</code>. Without a workbook WLR still runs: you give each logger a site on <strong class="ui">3 Loggers and deployments</strong>.</li>
 <li><strong class="lead">Optional.</strong> The tape reading at each download (T-coupler to water) in the workbook or the deployment sheet; other readings by hand on <strong class="ui">Manual levels and drift</strong>.</li>
 </ul>

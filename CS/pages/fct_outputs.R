@@ -1,4 +1,22 @@
 # CS: reading the project's outputs (audit, detail, records) and building the viewer bundle. Sourced by app.R.
+# A missing endpoint must not invalidate other stations or extend a project into the future.
+cs_station_time <- function(x) {
+  if (inherits(x, "POSIXt")) return(as.POSIXct(x, tz = "UTC"))
+  v <- trimws(as.character(x))
+  day <- !is.na(v) & nchar(v) == 10L
+  v[day] <- paste(v[day], "00:00:00")
+  minute <- !is.na(v) & nchar(v) == 16L
+  v[minute] <- paste0(v[minute], ":00")
+  as.POSIXct(sub("T", " ", v, fixed = TRUE), format = "%Y-%m-%d %H:%M:%S", tz = "UTC")
+}
+cs_station_dates <- function(stations) {
+  first <- cs_station_time(stations$first)
+  last <- cs_station_time(stations$last)
+  valid <- !is.na(stations$records) & stations$records > 0 & is.finite(first) & is.finite(last) & last >= first
+  list(first = first, last = last, valid = valid,
+       period = if (any(valid)) as.Date(c(min(first[valid]), max(last[valid])), tz = "UTC") else NULL)
+}
+
 # A self-contained copy of the app plus the current output, ready to publish
 # (rsconnect::deployApp) or to copy to a shared machine. It opens in viewer mode.
 make_viewer_bundle <- function(project_dir, dest = file.path(project_dir, "viewer_app"), include_detail = FALSE) {

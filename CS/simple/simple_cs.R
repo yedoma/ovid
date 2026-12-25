@@ -20,6 +20,31 @@ sp_cs_daily <- function(pd, station, stream) {
   d[, Date := as.Date(Date)][] }
 sp_cs_col <- function(d, what) { if (is.null(d)) return(NULL); nm <- names(d)[vapply(d, is.numeric, NA)]
   cs_home_pick(nm[!grepl("_(min|max|sd|n|quality|flag)$", nm)], SP_CS_PARAMS[[what]]$rx) }
+# Never leave the previous measurement visible when the selected period has no usable values.
+sp_cs_plot <- function(d, w, period) {
+  if (is.null(d) || !nrow(d)) return(list(note = "No daily summaries for this station."))
+  d <- d[!is.na(Date)]
+  if (!nrow(d)) return(list(note = "No dated daily summaries for this station."))
+  if (period != "all") d <- d[Date > max(Date) - as.integer(period)]
+  available <- vapply(names(SP_CS_PARAMS), function(label) {
+    col <- sp_cs_col(d, label)
+    !is.null(col) && any(is.finite(d[[col]]))
+  }, TRUE)
+  if (!w %in% names(available)[available]) {
+    hint <- if (any(available)) paste("Available here:", paste(names(available)[available], collapse = ", ")) else
+      if (period != "all") "Choose All to check earlier dates." else "Check the station's daily summaries."
+    return(list(note = paste0("No daily ", tolower(w), " in this period. ", hint)))
+  }
+  list(d = d, p = sp_cs_col(d, w), w = w)
+}
+
+sp_cs_empty_report <- function(run) {
+  simple_report_doc("Station check",
+    summary = "No dated station records are available. Check the station dates and read the data again.",
+    figures = c("Stations with dated records" = "0"), record = c(run = run$run_id %||% "Unavailable"))
+}
+sp_cs_range <- function(x, fun) if (any(is.finite(x))) fun(x[is.finite(x)]) else as.POSIXct(NA_character_, tz = "UTC")
+
 sp_cs_chr <- function(d, cols) { d <- as.data.table(d); for (v in names(d)) set(d, j = v, value = { x <- as.character(d[[v]]); x[is.na(x)] <- ""; x }); ensure_cols(d, cols) }
 sp_cs_blank <- function(d, ...) { r <- as.data.table(as.list(stats::setNames(rep("", ncol(d)), names(d)))); x <- list(...)
   for (k in names(x)) set(r, j = k, value = as.character(x[[k]])); r }
@@ -29,25 +54,31 @@ sp_cs_blank <- function(d, ...) { r <- as.data.table(as.list(stats::setNames(rep
 # last record is behind the newest of the project. daily: the main table's daily values, by station.
 sp_cs_facts <- function(o, pd) {
   s <- copy(o$stations); if (is.null(s) || !nrow(s)) return(NULL)
-  s[, `:=`(first_t = as.POSIXct(first, tz = "UTC"), last_t = as.POSIXct(last, tz = "UTC"))]; newest <- max(s$last_t, na.rm = TRUE)
+  dates <- cs_station_dates(s)
+  s[, `:=`(first_t = dates$first, last_t = dates$last, dated = dates$valid)]
+  valid <- which(dates$valid)
+  newest <- sp_cs_range(s$last_t[valid], max)
   daily <- list()
   f <- rbindlist(lapply(split(s, by = "station"), function(x) { x <- x[order(-records)]; k <- x$station[1]; d <- NULL
-    for (m in x$stream) { d <- sp_cs_daily(pd, k, m); if (!is.null(d)) break }
+    for (m in x$stream[x$dated]) { d <- sp_cs_daily(pd, k, m); if (!is.null(d)) break }
     daily[[k]] <<- d
     days <- if (!is.null(d) && "records" %in% names(d)) sum(d$records > 0, na.rm = TRUE) else NA_integer_
-    span <- as.integer(as.Date(max(x$last_t)) - as.Date(min(x$first_t))) + 1L
+    start <- sp_cs_range(x$first_t[x$dated], min)
+    finish <- sp_cs_range(x$last_t[x$dated], max)
+    span <- as.integer(as.Date(finish) - as.Date(start)) + 1L
     b <- if (!is.null(o$pstats) && nrow(o$pstats)) o$pstats[station == k & grepl("^battery_v", parameter)] else data.table()
     lo <- suppressWarnings(min(as.numeric(b$p01 %||% numeric()), na.rm = TRUE)); us <- suppressWarnings(min(as.numeric(b$typical_min %||% numeric()), na.rm = TRUE))
-    data.table(station = k, first = min(x$first_t), last = max(x$last_t), records = sum(x$records), days = days, span = span,
+    data.table(station = k, first = start, last = finish, records = sum(x$records, na.rm = TRUE), days = days, span = span,
                battery = if (is.finite(lo)) lo else NA_real_, battery_usual = if (is.finite(us)) us else NA_real_,
-               behind = as.numeric(difftime(newest, max(x$last_t), units = "days"))) }))
+               behind = as.numeric(difftime(newest, finish, units = "days"))) }))
   need <- CFG$min_complete %||% 0.8
-  f[, level := fifelse(records == 0, "off", fifelse(behind > SP_CS_STOPPED_DAYS, "error",
+  f[, level := fifelse(records == 0 | is.na(span) | span < 1L, "off", fifelse(behind > SP_CS_STOPPED_DAYS, "error",
                 fifelse((!is.na(battery) & !is.na(battery_usual) & battery < battery_usual) | (!is.na(days) & days / span < need), "warn", "ok")))]
   f[, note := fifelse(level == "error", paste0("No data after ", format(last, "%Y-%m-%d"), "."),
               fifelse(level == "warn" & !is.na(battery) & !is.na(battery_usual) & battery < battery_usual,
                       sprintf("Battery fell to %.1f V; the project's guide gives %.1f V as the usual lowest.", battery, battery_usual),
               fifelse(level == "warn", sprintf("Days with data cover %.0f %% of the period.", 100 * days / span), "")))]
+  f[level == "off", note := fifelse(records > 0, "Record dates are missing or invalid.", "No records in this station summary.")]
   list(f = f[order(match(level, c("error", "warn", "ok", "off")), station)], daily = daily, newest = newest)
 }
 
@@ -75,7 +106,8 @@ sp_cs_view_ui <- function() tagList(
       tags$b(textOutput("sp_plot_title", inline = TRUE)),
       radioButtons("sp_period", NULL, c("Last 30 days" = "30", "Last 12 months" = "365", "All" = "all"), selected = "365", inline = TRUE)),
     radioButtons("sp_param", NULL, names(SP_CS_PARAMS), inline = TRUE),
-    ts_view("sp_plot", 260), p(class = "sp-dim sp-small", textOutput("sp_plot_note", inline = TRUE))),
+    conditionalPanel("output.sp_has_plot === true", ts_view("sp_plot", 260)),
+    p(class = "sp-dim sp-small", role = "status", textOutput("sp_plot_note", inline = TRUE))),
   uiOutput("sp_next"))
 
 sp_cs_export_ui <- function() div(class = "sp-cols",
@@ -109,12 +141,14 @@ simple_server <- function(input, output, session, std) {
   last_run <- reactive({ o <- outs(); if (is.null(o) || !nrow(o$runs)) NULL else o$runs[.N] })
   output$sp_read <- renderUI({ o <- outs(); r <- last_run()
     if (is.null(o)) return(p(class = "sp-dim", "Nothing read yet."))
+    dated <- facts()$f
+    if (!is.null(dated)) dated <- dated[level != "off"]
     tags$dl(class = "sp-kv",
       tags$dt("Files"), tags$dd(if (!is.null(r)) sprintf("%s found, %s read", num(as.integer(r$files_found)), num(as.integer(r$files_read))) else num(nrow(o$manifest))),
       tags$dt("Loggers"), tags$dd(num(uniqueN(o$registry$logger_id))),
       tags$dt("Stations"), tags$dd(num(uniqueN(o$stations$station))),
       tags$dt("Records"), tags$dd(num(sum(o$stations$records))),
-      tags$dt("Period"), tags$dd(if (nrow(o$stations)) paste(substr(min(o$stations$first), 1, 10), "to", substr(max(o$stations$last), 1, 10)) else "—"),
+      tags$dt("Period"), tags$dd(if (!is.null(dated) && nrow(dated)) paste(format(min(dated$first), "%Y-%m-%d"), "to", format(max(dated$last), "%Y-%m-%d")) else "Unavailable"),
       tags$dt("Problems"), tags$dd(if (nrow(o$problems)) paste(nrow(o$problems), "(listed in the Standard view, Loggers and files)") else "none"),
       tags$dt("Read"), tags$dd(if (!is.null(r)) r$started else format(o$when, "%Y-%m-%d %H:%M")))
   })
@@ -123,35 +157,40 @@ simple_server <- function(input, output, session, std) {
   facts <- reactive({ o <- outs(); req(o); sp_cs_facts(o, pd()) })
   pick <- reactiveVal(NULL)
   observeEvent(input$sp_pick, pick(input$sp_pick))
-  cur <- reactive({ x <- facts(); req(x); k <- pick(); if (is.null(k) || !k %in% x$f$station) x$f[level != "off"]$station[1] %||% x$f$station[1] else k })
+  cur <- reactive({ x <- facts(); req(x); k <- pick(); if (is.null(k) || !k %in% x$f$station) x$f$station[1] else k })
   needs <- reactive(tryCatch(nrow(std$review$items()), error = function(e) 0L))
   output$sp_hero <- renderUI({ o <- outs()
     if (is.null(o)) return(simple_hero("off", "Nothing read yet", "Choose the folders and press Read the data.", tags$button(type = "button", class = "btn sp-btn", onclick = go_step("import"), "Import")))
-    x <- facts(); f <- x$f; r <- last_run(); bad <- f[level %in% c("error", "warn")]
+    x <- facts()
+    if (is.null(x)) return(simple_hero("off", "No stations yet", "Check the folders and read the data again."))
+    f <- x$f; r <- last_run(); bad <- f[level != "ok"]
+    counts <- c(if (any(f$level == "error")) paste(sum(f$level == "error"), "stopped"),
+                if (any(f$level == "off")) paste(sum(f$level == "off"), "without dated records"))
     lv <- if (any(f$level == "error")) "error" else if (nrow(bad)) "warn" else "ok"
-    head <- paste0(if (!is.null(r)) paste(num(as.integer(r$files_read)), "files read · ") else "", nrow(f), " stations · ",
-                   if (!any(f$level == "error")) "all reporting" else paste(sum(f$level == "error"), "stopped"))
-    sub <- paste0("Newest record ", format(x$newest, "%Y-%m-%d %H:%M"), ". ",
+    head <- paste0(if (!is.null(r)) paste(num(as.integer(r$files_read)), "files read · ") else "", nrow(f), if (nrow(f) == 1) " station · " else " stations · ",
+                   if (length(counts)) paste(counts, collapse = " · ") else "all reporting")
+    sub <- paste0(if (is.na(x$newest)) "No dated records. " else paste0("Newest record ", format(x$newest, "%Y-%m-%d %H:%M"), ". "),
                   if (nrow(bad)) paste0(nrow(bad), if (nrow(bad) == 1) " station has" else " stations have", " something to look at.") else "Nothing to look at.")
     simple_hero(lv, head, sub, if (!VIEWER) tags$button(type = "button", class = "btn sp-btn2", onclick = "document.getElementById('run').click()", "Read again")) })
   output$sp_tiles <- renderUI({ x <- facts(); f <- x$f; k <- cur()
     lapply(seq_len(nrow(f)), function(i) { r <- f[i]; d <- x$daily[[r$station]]; a <- sp_cs_col(d, "Air temperature")
       simple_tile(r$station, r$level, spark = if (!is.null(a)) simple_spark(utils::tail(d[[a]], 365), level = r$level),
-        facts = list(`Last record` = format(r$last, "%Y-%m-%d %H:%M"),
-                     `Days with data` = if (is.na(r$days)) "—" else sprintf("%s / %s", num(r$days), num(r$span)),
+        facts = list(`Last record` = if (is.na(r$last)) "Unavailable" else format(r$last, "%Y-%m-%d %H:%M"),
+                     `Days with data` = if (is.na(r$days) || r$level == "off") "—" else sprintf("%s / %s", num(r$days), num(r$span)),
                      `Battery, lowest` = if (is.na(r$battery)) "—" else sprintf("%.1f V", r$battery)),
         note = if (nzchar(r$note)) r$note, on = identical(r$station, k)) }) })
-  sel_daily <- reactive({ x <- facts(); x$daily[[cur()]] })
   output$sp_plot_title <- renderText(cur())
-  plot_data <- reactive({ d <- sel_daily(); w <- input$sp_param %||% names(SP_CS_PARAMS)[1]; p <- sp_cs_col(d, w)
-    if (is.null(d) || is.null(p)) return(NULL)
-    n <- input$sp_period %||% "365"; if (n != "all") d <- d[Date > max(Date) - as.integer(n)]
-    list(d = d, p = p, w = w) })
+  plot_data <- reactive({
+    d <- facts()$daily[[cur()]]
+    sp_cs_plot(d, input$sp_param %||% names(SP_CS_PARAMS)[1], input$sp_period %||% "365")
+  })
+  output$sp_has_plot <- reactive(!is.null(outs()) && !is.null(facts()) && !is.null(plot_data()$d))
+  outputOptions(output, "sp_has_plot", suspendWhenHidden = FALSE)
   output$sp_plot_note <- renderText({ x <- plot_data()
-    if (is.null(x)) return(paste0(cur(), " has no daily ", tolower(input$sp_param %||% ""), "."))
+    if (!is.null(x$note)) return(x$note)
     paste0("Daily ", if (grepl("^Rain", x$w)) "total" else "mean", " of ", x$p, ", quality checked as the project sets (level L2); a day counts when at least ",
            round(100 * (CFG$min_complete %||% 0.8)), " % of its records are there (WMO-No. 1203).") })
-  observe({ req(identical(input$simple_step, "view")); x <- plot_data(); req(x)
+  observe({ req(identical(input$simple_step, "view")); x <- plot_data(); req(x$d)
     s <- list(list(name = x$w, key = x$p, unit = SP_CS_PARAMS[[x$w]]$unit, v = as.numeric(x$d[[x$p]])))
     t <- as.POSIXct(x$d$Date) + 43200
     session$onFlushed(function() ts_view_send(session, "sp_plot", t, s, zone = "UTC"), once = TRUE) })
@@ -186,28 +225,50 @@ simple_server <- function(input, output, session, std) {
     tryCatch(group_split_suggestions(data.table(serial = as.character(m$logger_id), first = as.character(m$first_ts), last = as.character(m$last_ts)),
                                      tryCatch(group_splits_read(pd()), error = function(e) NULL)), error = function(e) NULL) })
   touched <- c("stations.csv", "station_info.csv", vapply(c(RENAMES$station$cols, RENAMES$station$lists), `[`, "", 1))
-  busy <- reactive({ invalidateLater(3000); k <- ls(OVID_PENDING); if (!length(k)) return(character())
-    k <- k[dirname(k) == live_path(file.path(pd(), "config"))]; intersect(unique(basename(k)), touched) })
-  simple_edit_server("spe", rows, apply = function(ops, who) { r <- sp_cs_apply(pd(), ops, who, isolate(rows())); std$rv$tick <- isolate(std$rv$tick) + 1; std$mark(); r },
+  pending <- function() {
+    paths <- ls(OVID_PENDING)
+    paths <- paths[dirname(paths) == live_path(file.path(pd(), "config"))]
+    intersect(unique(basename(paths)), touched)
+  }
+  busy <- reactive({ invalidateLater(3000); pending() })
+  simple_edit_server("spe", rows, apply = function(ops, who) {
+    project <- live_path(pd())
+    if (length(pending())) stop("Finish the open table edits first.")
+    r <- sp_cs_apply(project, ops, who, isolate(rows()))
+    refresh <- function() { std$rv$tick <- isolate(std$rv$tick) + 1; std$mark() }
+    restore <- r$undo
+    r$undo <- function() {
+      if (!identical(project, live_path(pd()))) stop("Reopen the project where you saved these changes.")
+      if (length(pending())) stop("Finish the open table edits before using Undo.")
+      restore()
+      refresh()
+    }
+    refresh()
+    r
+  },
     gap = function(item) { g <- isolate(gaps()); if (is.null(g)) NA_character_ else { x <- g[serial == item]; if (nrow(x)) x$at[1] else NA_character_ } },
     busy = busy, noun = "station", items = "loggers")
 
   # ---- Export
-  doc <- function() { x <- facts(); o <- outs(); f <- x$f[level != "off"]; r <- last_run(); nm <- basename(pd()); if (identical(nm, "project")) nm <- basename(dirname(pd()))
+  doc <- function() { x <- facts(); o <- outs()
+    if (is.null(x) || !any(x$f$level != "off")) return(sp_cs_empty_report(last_run()))
+    f <- x$f[level != "off"]; r <- last_run(); nm <- basename(pd()); if (identical(nm, "project")) nm <- basename(dirname(pd()))
     air <- rbindlist(lapply(f$station, function(k) { d <- x$daily[[k]]; a <- sp_cs_col(d, "Air temperature"); if (is.null(a)) NULL else data.table(station = k, Date = d$Date, v = as.numeric(d[[a]])) }))
     avail <- rbindlist(lapply(f$station, function(k) { d <- x$daily[[k]]; if (is.null(d) || !"records" %in% names(d)) return(NULL)
       d <- d[records > 0][order(Date)]; if (!nrow(d)) return(NULL); g <- cumsum(c(1, diff(as.numeric(d$Date)) > 1))
       d[, .(start = min(Date), end = max(Date) + 1), by = .(g = g)][, .(name = k, start, end)] }))
     need <- round(100 * (CFG$min_complete %||% 0.8)); ok <- sum(f$level == "ok"); cov <- sum(f$days, na.rm = TRUE) / sum(f$span[!is.na(f$days)])
+    if (nrow(air)) air <- air[is.finite(v)]
+    coverage <- if (is.finite(cov)) sprintf("%.0f %%", 100 * cov) else "Unavailable"
     plot <- if (nrow(air)) ggplot2::ggplot(air[!is.na(v)], ggplot2::aes(Date, v, colour = station)) + ggplot2::geom_line(linewidth = 0.35) +
       ggplot2::scale_colour_viridis_d(end = 0.85) + ggplot2::labs(x = NULL, y = "Air temperature (°C)", colour = NULL) + ggplot2::theme_minimal(base_size = 9) +
       ggplot2::theme(legend.position = "bottom", panel.grid.minor = ggplot2::element_blank()) else NULL
     simple_report_doc(paste("Field check:", nm),
       meta = c(paste(nrow(f), "stations"), paste(format(min(f$first), "%Y-%m-%d"), "to", format(max(f$last), "%Y-%m-%d")), if (!is.null(r)) paste(num(as.integer(r$files_read)), "files read")),
-      summary = sprintf("%d of %d stations were recording up to the newest record (%s). Days with a daily value cover %.0f %% of the days from each station's first to last record.%s",
-                        nrow(f) - sum(f$level == "error"), nrow(f), format(x$newest, "%Y-%m-%d"), 100 * cov,
+      summary = sprintf("%d of %d stations were recording up to the newest record (%s). Daily coverage across station periods: %s.%s",
+                        nrow(f) - sum(f$level == "error"), nrow(f), format(x$newest, "%Y-%m-%d"), coverage,
                         if (nrow(f) - ok) paste0(" ", nrow(f) - ok, " station", if (nrow(f) - ok > 1) "s have" else " has", " something to look at: see the table.") else ""),
-      figures = c(Stations = as.character(nrow(f)), `Days with data` = sprintf("%.0f %%", 100 * cov), Records = num(sum(f$records)),
+      figures = c(Stations = as.character(nrow(f)), `Days with data` = coverage, Records = num(sum(f$records)),
                   `Air temperature` = if (nrow(air)) sprintf("%.1f °C", mean(air[, .(m = mean(v, na.rm = TRUE)), by = station]$m, na.rm = TRUE)) else "—"),
       notes = c(Stations = "with records", `Days with data` = paste0("a day counts at ≥ ", need, " % of its records"), Records = "as logged, after the quality rules",
                 `Air temperature` = "mean of each station's daily means (L2)"),
@@ -244,9 +305,13 @@ simple_server <- function(input, output, session, std) {
 # before the changes (rows() above), for the stations named by the data alone.
 sp_cs_apply <- function(pd, ops, who, view) {
   cfgp <- function(f) file.path(pd, "config", f); before <- list()
-  keep <- function(f) if (is.null(before[[f]]) && file.exists(cfgp(f))) before[[f]] <<- copy(read_cfg(cfgp(f)))
+  keep <- function(f) if (is.null(before[[f]])) before[[f]] <<- if (file.exists(cfgp(f))) copy(read_cfg(cfgp(f))) else NA
   rd <- function(f, cols) sp_cs_chr(if (file.exists(cfgp(f))) read_cfg(cfgp(f)) else data.table(), cols)
-  wr <- function(f, d, what) { keep(f); backup_cfg(cfgp(f), d, who, what); fwrite_safe(d, cfgp(f)) }
+  wr <- function(f, d, what) project_guarded(pd, function() {
+    keep(f)
+    backup_cfg(cfgp(f), d, who, what)
+    fwrite_safe(d, cfgp(f))
+  })
   eff <- copy(as.data.table(view))
   for (i in seq_len(nrow(ops))) { o <- ops[i]
     if (o$type == "rename") {
@@ -272,7 +337,18 @@ sp_cs_apply <- function(pd, ops, who, view) {
       si[k, `:=`(latitude = format(o$lat, digits = 9), longitude = format(o$lon, digits = 9))]
       wr("station_info.csv", si, "place (Simple view)") }
     eff <- simple_ops_preview(eff, ops[i]) }
+  fingerprints <- function() vapply(names(before), function(f) file_md5(cfgp(f)), "")
+  saved <- fingerprints()
   n <- nrow(ops)
   list(ok = TRUE, message = sprintf("Saved %d change%s. Read the data again (Import) to see %s in the results.", n, if (n > 1) "s" else "", if (n > 1) "them" else "it"),
-       undo = function() for (f in names(before)) { backup_cfg(cfgp(f), before[[f]], who, "undo (Simple view)"); fwrite_safe(before[[f]], cfgp(f)) })
+       undo = function() project_guarded(pd, function() {
+         now <- fingerprints()
+         changed <- names(before)[is.na(saved) | is.na(now) | !nzchar(saved) | now != saved]
+         if (length(changed)) stop("Changes since your save in ", paste(changed, collapse = ", "), ". Review these tables before continuing.")
+         for (f in names(before)) {
+           if (identical(before[[f]], NA)) before[[f]] <- read_cfg(cfgp(f))[0]
+           backup_cfg(cfgp(f), before[[f]], who, "undo (Simple view)")
+           fwrite_safe(before[[f]], cfgp(f))
+         }
+       }))
 }

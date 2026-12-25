@@ -9,6 +9,7 @@ RHOA_RANGE <- c(1, 10000)   # the default colour scale of apparent resistivity (
 pseudo_xy <- function(d) {
   x <- with(d, cbind(ax, bx, mx, nx)); y <- with(d, cbind(ay, by, my, ny))
   s <- if (all(y == 0, na.rm = TRUE)) x else sqrt((x - x[1, 1])^2 + (y - y[1, 1])^2)   # along the line, also for x/y lines
+  if ("a_station_m" %in% names(d)) s <- with(d, cbind(a_station_m, b_station_m, m_station_m, n_station_m))
   s[!is.finite(s)] <- NA                                                                   # remote electrodes
   data.table(px = rowMeans(s, na.rm = TRUE), pz = -0.19 * (apply(s, 1, max, na.rm = TRUE) - apply(s, 1, min, na.rm = TRUE)))
 }

@@ -6,7 +6,7 @@ Water level loggers: what the app does to every reading, why, and how to check i
 
 The WLR quick start walks through a first project page by page, with figures; the WLR how-to guide has one task per section (a new download, a time zone, a hang length, the barologgers, tape checks, a removal, the export). In short:
 
-1.  Put raw files in year folders: `raw/2025/…` for water loggers, `raw/baro/2025/…` for barologgers. U20 and U20L `.hobo` and Solinst `.xle` files are read as they are; for other HOBO models keep the HOBOware CSV export beside the `.hobo`.
+1.  Put raw files in year folders: `raw/2025/…` for water loggers, `raw/baro/2025/…` for barologgers. U20, U20L and U24-001 `.hobo` and Solinst `.xle` files are read as they are. For other water logger models keep the HOBOware CSV export beside the `.hobo`.
 2.  Optionally put the newest WL_Metadata workbook in the project's `metadata/` folder and dGPS exports in `dgps/`. Without a workbook the run still completes; each logger then gets its site on **3 Loggers and deployments**.
 3.  Open the app (`Open WLR (Mac).command`, `Ovid_WLR.bat` on Windows, or `shiny::runApp()`) and set the folders on **1 Project** with **Browse…** (the project folder is where `config/` and `output/` will live).
 4.  Press **Run**. If the files do not state their time zone, the first run asks which zone the loggers were set to.
@@ -128,12 +128,12 @@ The app reads every file under the raw folders and records its size, checksum (M
 | ok                        | A file that will be read                                                    | yes             |
 | paired_hobo               | A `.hobo` with a HOBOware CSV export of the same download. The CSV is read. | no              |
 | companion_csv             | A Solinst CSV beside its `.xle` (or the reverse)                            | one of the pair |
-| hobo_without_csv          | A `.hobo` with no CSV export. Export it from HOBOware (Bulk Export in HOBOware Pro for many files). | no              |
+| hobo_without_csv          | An unsupported binary model without a CSV export. Export it from HOBOware (Bulk Export in HOBOware Pro for many files). | no              |
 | temperature_logger        | A HOBO with temperature but no pressure or conductivity channel (its CSV, the `.hobo` beside it, or a temperature-only model such as the U12). Read by ovid GT, not WLR. | no              |
 | duplicate_file            | Byte-identical to another file (same MD5)                                   | no              |
 | unreadable / no_data_rows | Could not be parsed, or holds a header only                                 | no              |
 
-The `.hobo` file itself only gives the logger's identity; HOBOware cannot be read directly: for many files at once use **Bulk Export** in HOBOware Pro, which writes a CSV beside each `.hobo`. Older Levelogger software writes `.xle` files in Latin-1 (a degree sign in the units) without saying so; the app reads them again as Latin-1 instead of failing.
+For models that require CSV files, use **Bulk Export** in HOBOware Pro, which writes a CSV beside each `.hobo`. Older Levelogger software writes `.xle` files in Latin-1 (a degree sign in the units) without saying so; the app reads them again as Latin-1 instead of failing.
 
 Override any decision on **2 Bring in files** (Sort the selected files, or the Sorting rules): ignore a file, set its serial, its zone, or whether it is water or baro.
 
@@ -696,7 +696,9 @@ The app has three views of the same project, data and edits: **Simple**, a field
 
 ### HOBO .hobo files
 
-U20 and U20L .hobo files are read directly when there is no HOBOware CSV export beside them: their header gives the launch time, start delay, logging interval and the logger's own calibration, and each record gives temperature (Steinhart-Hart) and absolute pressure. Checked against the HOBOware export of 200 downloads, 99.4% of values were identical. Other HOBO models still need the CSV export; 2 Bring in files says so for each file.
+U20 and U20L .hobo files are read directly when there is no HOBOware CSV export beside them: their header gives the launch time, start delay, logging interval and the logger's own calibration, and each record gives temperature (Steinhart-Hart) and absolute pressure. Checked against the HOBOware export of 200 downloads, 99.4% of values were identical.
+
+WLR also reads U24-001 conductivity and temperature directly. A matching export takes precedence when it covers all timestamps with both conductivity ranges and temperature. On partial overlaps, WLR prefers complete CSV rows and retains decoded readings for gaps. It uses exported specific conductance where available and calculates the remaining values from conductivity and temperature. The U24 checks used synthetic records. The 200-download comparison above applies only to the pressure loggers.
 
 ### Configuration
 
@@ -740,7 +742,7 @@ The pop-up can also be grouped by what to do.
 | no records inside the deployment dates                            | Wrong year, serial or dates in the workbook, or a missing file    | Check the workbook row and 2 Bring in files                                           |
 | … read below the air pressure, down to −X m                       | A failing or frozen sensor, or the wrong barologger               | Compare with a tape check; if the logger is at fault, remove the period or the season |
 | seam over 0.3 kPa at a baro station                               | Two barologgers at one station disagree                           | Check elevation and placement; consider a manual offset or another primary            |
-| hobo_without_csv                                                  | A .hobo file with no CSV export                                   | Export it from HOBOware (with the time zone in the header)                            |
+| hobo_without_csv                                                  | An unsupported binary without an export                                   | Export it from HOBOware (with the time zone in the header)                            |
 | unknown pressure unit                                             | A unit the app does not know                                      | Re-export in kPa or psi, or set the unit with a Sorting rule                          |
 | no_baro flags                                                     | No barometric reading within 3 h                                  | Add a secondary barologger to the group, or allow fill-ins                            |
 | A whole-hour step at a download                                   | A file in a different time zone                                   | Add a row to the time-zone table or a tz Sorting rule                                 |

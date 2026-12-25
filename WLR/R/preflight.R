@@ -24,7 +24,9 @@ setup_check <- function(cfg) {
   check_folders(add, cfg$raw_dirs, cfg$project_dir)
   mf <- find_metadata_file(cfg$metadata_dir)
   md <- if (is.na(mf)) NULL else tryCatch(read_metadata(mf), error = function(e) { add("error", "Metadata", basename(mf), conditionMessage(e)); NULL })
-  config_migrate(pd, "preflight")                                                          # older tables moved in once (core config.R)
+  tryCatch(config_migrate_guarded(pd, "preflight", cfg$raw_dirs),
+           error = function(e) add("error", "Metadata", "migration", conditionMessage(e),
+                                  "Check project folders and close other runs."))
   ms_bad <- FALSE
   ms <- tryCatch(meta_sheet(cfg$project_dir, META_FIELDS, report = FALSE, deploy = wlr_deploy_rows),
                  error = function(e) { ms_bad <<- TRUE; add("error", "Deployment sheet", "reading", conditionMessage(e), "Fix the table named in the message"); NULL })
@@ -38,7 +40,10 @@ setup_check <- function(cfg) {
   sm <- tryCatch(sheet_metadata(ms), error = function(e) { add("error", "Deployment sheet", "reading", conditionMessage(e), "Fix the row named in the message"); NULL })
   md <- if (is.null(md) && is.null(sm)) NULL else merge_metadata(md, sm)
   if (!dir.exists(path.expand(cfg$dgps_dir %||% ""))) add("info", "dGPS", "optional", "no dGPS folder: water levels are given below the T-coupler, with no elevations", "Set the folder on the Home page to add elevations.")
-  cf <- tryCatch(load_configs(cfg), error = function(e) { add("error", "Set-up tables", "reading", conditionMessage(e), "Fix the table named in the message"); NULL })
+  cf <- tryCatch(read_configs(cfg), error = function(e) {
+    add("error", "Set-up tables", "reading", conditionMessage(e), "Fix the table named in the message")
+    NULL
+  })
   if (is.null(cf)) return(chk$result())
   bad_dt <- function(x) bad_date(x)                     # cell by cell, as the pipeline reads them (parse_date_cell)
   for (w in c("oow", "time")) { t <- cf[[w]]; if (!nrow(t)) next

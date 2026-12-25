@@ -331,6 +331,15 @@ project_check <- function(cfg, app = sub("^.*// *", "", if (exists("APP_NAME")) 
 LOCK_TAKEOVER <- ".ovid_lock_takeover"; LOCK_TAKEOVER_STALE <- 60
 pid_alive <- function(pid) if (.Platform$OS.type == "windows") { if (requireNamespace("ps", quietly = TRUE)) pid %in% ps::ps_pids() else TRUE } else isTRUE(tools::pskill(pid, 0L))
 pid_started <- function(pid = Sys.getpid()) {                       # a process's start time (seconds), "" when the system cannot say
+  if (identical(Sys.info()[["sysname"]], "Linux")) {
+    # Linux proc_pid_stat field 22 is measured from boot. A clock adjustment cannot change it.
+    # A missing process record leaves only the live PID check.
+    return(tryCatch({
+      record <- readLines(sprintf("/proc/%d/stat", as.integer(pid)), n = 1L, warn = FALSE)
+      fields <- strsplit(sub("^.*[)] ", "", record), " +")[[1]]
+      if (length(fields) >= 20L && grepl("^[0-9]+$", fields[20])) paste0("ticks-", fields[20]) else ""
+    }, error = function(e) ""))
+  }
   if (!requireNamespace("ps", quietly = TRUE)) return("")
   # safe: with no start time a lock is judged by its pid alone
   tryCatch(format(as.numeric(ps::ps_create_time(ps::ps_handle(as.integer(pid)))), nsmall = 2), error = function(e) "")
@@ -341,11 +350,21 @@ lock_read <- function(dir) {                                         # list(info
   list(info = info, get = function(k) sub(paste0("^", k, ": *"), "", grep(paste0("^", k, ":"), info, value = TRUE)[1] %|% ""))
 }
 # "none", "live" (its run is going), "gone" (its process on this computer has ended) or "unknown" (another computer, or unreadable)
+pid_reused <- function(previous, current) {
+  # Different formats occur when a process from an older release is still running.
+  if (startsWith(previous, "ticks-") || startsWith(current, "ticks-")) {
+    return(grepl("^ticks-[0-9]+$", previous) && grepl("^ticks-[0-9]+$", current) &&
+             !identical(previous, current))
+  }
+  times <- suppressWarnings(as.numeric(c(previous, current)))
+  all(is.finite(times)) && abs(diff(times)) > 1
+}
 lock_state <- function(dir) {
   if (!dir.exists(dir)) return(list(state = "none"))
   l <- lock_read(dir); g <- l$get; pid <- suppressWarnings(as.integer(g("pid")))
   st <- if (!length(l$info) || is.na(pid) || !nzchar(g("host"))) "unknown" else if (!identical(g("host"), Sys.info()[["nodename"]])) "unknown"
-        else if (!pid_alive(pid)) "gone" else if (nzchar(g("pid_start")) && nzchar(now <- pid_started(pid)) && abs(as.numeric(now) - as.numeric(g("pid_start"))) > 1) "gone"
+        else if (!pid_alive(pid)) "gone"
+        else if (nzchar(g("pid_start")) && pid_reused(g("pid_start"), pid_started(pid))) "gone"
         else "live"
   list(state = st, started = g("started"), host = g("host"), id = paste(l$info, collapse = "\n"))
 }
@@ -498,11 +517,8 @@ disk_check <- function(project_dir) {
                                             "; a run needs at least ", fmt_bytes(DISK_MIN), ". Nothing was changed: free some space and run again.")
   free
 }
-# A test may stop the process at a named point (OVID_TEST_KILL_AT, set by the test's child process itself), to check what the
-# next start makes of it; OVID_TEST_KILL_MARK names a file written first, so the test knows the point was reached.
-run_checkpoint <- function(name) if (identical(Sys.getenv("OVID_TEST_KILL_AT"), name)) {
-  mk <- Sys.getenv("OVID_TEST_KILL_MARK"); if (nzchar(mk)) writeLines(name, mk)
-  tools::pskill(Sys.getpid(), if (is.na(tools::SIGKILL)) tools::SIGTERM else tools::SIGKILL) }   # Windows has no SIGKILL (NA, which kills nothing); its SIGTERM is TerminateProcess
+# Crash tests override this in their child process. Normal runs never terminate at a checkpoint.
+run_checkpoint <- function(name) invisible(NULL)
 journal_read <- function(pd) { f <- file.path(pd, RUN_JOURNAL); if (!file.exists(f)) return(NULL)
   # safe: a journal that cannot be read is treated as missing (the copy, if any, is then kept for review)
   x <- tryCatch(readLines(f, warn = FALSE), error = function(e) character()); if (!length(x)) return(NULL)
@@ -738,21 +754,29 @@ output_recover <- function(project_dir, cfg = list()) {
 
 # A change to a project outside a run (an app action: importing programs, removing a source): the same folder and link checks
 # and the same lock as a run, with no output copy. Removals inside fun() are checked by remove_within().
-project_mutate <- function(cfg, fun, need_raw = FALSE) {
+project_mutate <- function(cfg, fun, need_raw = FALSE, pass_lock = FALSE) {
   project_check(cfg, need_raw = need_raw)
   lk <- project_lock(cfg); on.exit(project_unlock(lk), add = TRUE)
   old <- options(ovid.raw_dirs = protected_roots(cfg), ovid.project_root = path.expand(cfg$project_dir)); on.exit(options(old), add = TRUE)
   raw_boundary_check(cfg$project_dir, protected_roots(cfg))                     # again under the lock
-  fun()
+  if (pass_lock) fun(lk) else fun()
 }
 
 # A page's write to a project (a set-up table saved in an editor, the project's settings): the project's own settings give
 # its raw folders (with the app's CFG and app_protect_dirs()), then project_mutate()'s checks and lock. Errors carry the
 # reason; nothing is written when the checks fail.
-project_guarded <- function(project_dir, fun, raw = character()) {             # raw: more folders to protect (settings being saved)
+project_guarded <- function(project_dir, fun, raw = character(), held_lock = NULL) {
   pd <- path.expand(project_dir); cfg <- tryCatch(project_settings_read(pd), error = function(e) list())
   cfg$raw_dirs <- unique(c(as.character(unlist(cfg$raw_dirs)), as.character(unlist(get0("CFG")$raw_dirs)), as.character(unlist(raw)))); cfg$project_dir <- pd
-  project_mutate(cfg, fun)
+  if (is.null(held_lock)) return(project_mutate(cfg, fun))
+  # Match already holds this lock. Keep all the checks from a standalone save.
+  project_check(cfg, need_raw = FALSE)
+  expected <- file.path(pd, PROJECT_LOCK)
+  if (!identical(normalizePath(held_lock, mustWork = TRUE), normalizePath(expected, mustWork = TRUE)) ||
+      !lock_owned(held_lock)) {
+    stop("The project lock does not belong to this table.")
+  }
+  fun()
 }
 
 # The last run's result, kept with the project (.ovid_last_run) so it can be shown after a reload or a project switch:
@@ -775,7 +799,9 @@ run_result <- function(project_dir) {                                  # list(st
 run_project <- function(cfg, fun, need_raw = TRUE) {                # need_raw = FALSE: an app that keeps the last scan of a drive that is away (RS)
   options(ovid.cancelled = NULL)
   project_check(cfg, need_raw = need_raw)
-  lk <- project_lock(cfg); on.exit(project_unlock(lk), add = TRUE)
+  lk <- project_lock(cfg)
+  finalizing <- FALSE
+  on.exit(if (!finalizing) project_unlock(lk), add = TRUE)
   old_opt <- options(ovid.raw_dirs = protected_roots(cfg), ovid.project_root = path.expand(cfg$project_dir))
   on.exit(options(old_opt), add = TRUE)
   held <- files_locked(cfg$project_dir)
@@ -792,14 +818,16 @@ run_project <- function(cfg, fun, need_raw = TRUE) {                # need_raw =
                  "with no way back. Nothing was changed. ", attr(kept, "action") %||% "Check the project folder's drive and run again.")
   if (!isTRUE(kept)) journal_write(pd, run, "verified", config = paste(names(c0 <- cfg_inventory(pd)), c0, sep = "=", collapse = ";"))   # a first run: nothing to keep
   first <- !isTRUE(kept); err <- ""
-  on.exit({ if (!lock_owned(lk)) NULL                                              # the lock was lost: another process owns the project now
+  on.exit(tryCatch({ if (!lock_owned(lk)) NULL
     else if (!done) { why <- if (isTRUE(getOption("ovid.cancelled"))) "was cancelled" else "stopped before it finished"
       r <- run_recover(pd, why)
       run_result_write(pd, if (isTRUE(getOption("ovid.cancelled"))) "cancelled" else "failed", paste0(if (nzchar(err)) paste0(err, ". ") else "",
         if (first) "This was the first run: there was no earlier output to put back, so the output is incomplete until a run finishes." else r)) }
     else { journal_write(pd, run, "committed"); run_checkpoint("committed")
       if (dir.exists(file.path(pd, OUTPUT_KEPT))) remove_within(file.path(pd, OUTPUT_KEPT), pd, recursive = TRUE); journal_clear(pd)
-      run_result_write(pd, "finished", "") } }, add = TRUE, after = FALSE)
+      run_result_write(pd, "finished", "") }
+  }, finally = project_unlock(lk)), add = TRUE, after = FALSE)
+  finalizing <- TRUE
   mk <- file.path(pd, "output", RUN_INCOMPLETE); dir.create(dirname(mk), recursive = TRUE, showWarnings = FALSE)
   writeLines(paste("started", format(Sys.time(), "%Y-%m-%d %H:%M")), mk); unlink(file.path(pd, "output", RUN_RESTORED))
   # safe: cloud-folder notes are advice only

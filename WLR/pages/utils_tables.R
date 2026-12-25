@@ -33,7 +33,7 @@ unrecognised_format|Not a logger file|file|Not a HOBOware CSV, Solinst .xle or S
 unreadable|Files that could not be read|file|The file could not be opened or parsed.|Open it on the Raw files page.|Raw files
 no_data_rows|Files with no readings|file|A header but no records (an empty logger).|Nothing to do.|
 no_serial|Files without a serial number|file|No serial could be found in the file.|Give it one with a rule on the Raw files page.|Raw files
-hobo_without_csv|HOBO files with no CSV export|file|U20 and U20L .hobo files are read directly; for other models the app reads the HOBOware CSV export, and none was found for this file.|Export a CSV from HOBOware into the same folder.|Raw files
+hobo_without_csv|HOBO files with no CSV export|file|U20, U20L and U24-001 .hobo files are read directly; for other models the app reads the HOBOware CSV export, and none was found for this file.|Export a CSV from HOBOware into the same folder.|Raw files
 temperature_logger|HOBO temperature loggers|file|A HOBO with temperature but no pressure or conductivity channel (a U12 thermistor logger, for example) is a ground-temperature logger: Ovid GT reads it, not WLR.|Nothing to do.|Raw files
 excluded_by_user|Files left out by a rule|file|Left out on the Raw files page.|Undo there.|Raw files
 clock_fix_drift|Readings spread back over a clock drift|kept|A clock correction you set (mode drift) moved these readings by an amount growing from none to the full drift. Values are unchanged.|Review on Clock checks.|Clock checks

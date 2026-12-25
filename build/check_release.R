@@ -16,7 +16,12 @@ fail <- character(); step <- function(app, what, ok, detail = "") { cat(sprintf(
 # one R process: the app's pipeline sourced, then `code` (with raw, proj, zip set); prints RESULT OK or RESULT ERROR <message>
 child <- function(app, code, raw, proj, zip, kill_at = "none") {
   pipe <- list.files(file.path(root, app), "_pipeline\\.R$", full.names = TRUE)[1]
-  r <- sprintf(paste0("Sys.setenv(%s_NO_RUN = '1', OVID_RUN_SYNC = '1', OVID_TEST_KILL_AT = %s); setwd(%s); suppressMessages(source(%s)); say <- function(...) invisible(NULL)\n",
+  r <- sprintf(paste0("Sys.setenv(%s_NO_RUN = '1', OVID_RUN_SYNC = '1')\n",
+                      "point <- %s\nsetwd(%s)\nsuppressMessages(source(%s))\n",
+                      "say <- function(...) invisible(NULL)\n",
+                      "run_checkpoint <- function(name) if (identical(name, point)) {\n",
+                      "  tools::pskill(Sys.getpid(), if (is.na(tools::SIGKILL)) tools::SIGTERM else tools::SIGKILL)\n",
+                      "}\n",
                       "raw <- %s; proj <- %s; zip <- %s\n",
                       "r <- tryCatch({ invisible(capture.output({ %s })); 'OK' }, error = function(e) paste('ERROR', conditionMessage(e))); cat('RESULT', r, '\\n')"),
                app, deparse(kill_at), deparse(dirname(pipe)), deparse(basename(pipe)), deparse(raw), deparse(proj), deparse(zip), code)

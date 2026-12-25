@@ -22,7 +22,10 @@
     r <- rbindlist(rows); if (!nrow(r)) r <- data.table(rule = "none", value = "", flag = "")
     r[, `:=`(profile = "live", applies_to = "all", enabled = "TRUE", notes = "", rule_id = rule)][, ..QC_COLS] })
   eo_tick <- reactiveVal(0)
-  eo_rows <- reactive({ eo_tick(); e <- load_configs(CFG)$electrodes; if (is.null(e) || !nrow(e)) ensure_cols(data.table(), ELECTRODE_COLS)[0] else e })
+  eo_rows <- reactive({ eo_tick()
+    e <- read_configs(CFG)$electrodes
+    if (is.null(e) || !nrow(e)) ensure_cols(data.table(), ELECTRODE_COLS)[0] else e
+  })
   # electrodes turned off: in this survey, or in every survey on its transect over a period (pages/utils_setup.R); written
   # through the table's editor, so the Workbench sees the row at once
   eo_here <- reactive({ s <- q1(); electrode_rows_for(eo_rows(), input$qc_survey %||% "", s) })
@@ -56,7 +59,10 @@
                        actionButton("eo_clear_all", "Those rows too", class = "btn-danger")))) })
   observeEvent(input$eo_clear_own, { removeModal(); eo_clear_own() })
   observeEvent(input$eo_clear_all, { removeModal(); eo_clear_own(TRUE) })
-  qflags <- reactive({ eo_tick(); cf <- load_configs(CFG); qc_survey(qmeas(), input$qc_survey, q1()$type, live(), "live", cf$manual, q1(), cf$electrodes) })
+  qflags <- reactive({ eo_tick()
+    cf <- read_configs(CFG)
+    qc_survey(qmeas(), input$qc_survey, q1()$type, live(), "live", cf$manual, q1(), cf$electrodes)
+  })
   output$qc_summary <- renderUI({ d <- qmeas(); n <- uniqueN(qflags()$meas_id)
     layout_columns(fill = FALSE, col_widths = c(4, 4, 4),
       value_box("Kept %", sprintf("%.1f%%", 100 * (1 - n / max(nrow(d), 1))), theme = VB()),

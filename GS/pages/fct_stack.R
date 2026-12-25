@@ -34,7 +34,19 @@ electrode_layout <- function(s) {
   ne <- if ("n_electrodes" %in% names(s)) suppressWarnings(as.integer(s$n_electrodes)) else NA_integer_
   sp <- if ("spacing_m" %in% names(s)) suppressWarnings(as.numeric(s$spacing_m)) else NA_real_
   ar <- if ("array" %in% names(s)) stack_blank(s$array) else ""
-  ifelse(is.na(ne) | is.na(sp), "", paste0(ne, " electrodes at ", format(sp, trim = TRUE, drop0trailing = TRUE), " m", ifelse(nzchar(ar), paste0(", ", ar), "")))
+  placement <- rep("", nrow(s))
+  if ("profile_shift_m" %in% names(s)) {
+    shift <- suppressWarnings(as.numeric(s$profile_shift_m))
+    moved <- is.finite(shift) & shift != 0
+    placement[moved] <- paste0(", shift ", shift[moved], " m")
+  }
+  if ("profile_reverse" %in% names(s)) {
+    reversed <- tolower(as.character(s$profile_reverse)) %in% c("true", "yes", "1")
+    placement[reversed] <- paste0(placement[reversed], ", reversed")
+  }
+  ifelse(is.na(ne) | is.na(sp), "",
+         paste0(ne, " electrodes at ", format(sp, trim = TRUE, drop0trailing = TRUE), " m",
+                ifelse(nzchar(ar), paste0(", ", ar), ""), placement))
 }
 
 STACK_MIN_KEPT <- 50   # Compare's default "Both kept at least (%)", in Standard and the Workbench
@@ -105,10 +117,10 @@ plot_change <- function(ch, n1, n2, lim = 25, pal = PAL) {
 # Surveys given a project or a transect (config/surveys.csv; a new project or transect is added to its table). Returns the
 # catalogue with the change, for cat_s(). transects: the transects table, or NULL when field is project.
 assign_surveys <- function(sids, field, value, cat, transects = NULL) {
-  cf <- load_configs(CFG)$surveys
+  cf <- read_configs(CFG)$surveys
   for (sid in setdiff(sids, cf$survey_id)) cf <- rbind(cf, ensure_cols(data.table(survey_id = sid), SURVEY_COLS)[, ..SURVEY_COLS])
   set(cf, which(cf$survey_id %in% sids), field, value); write_cfg(cf, CFG$project_dir, "surveys", who = "app")
-  if (field == "project") { pj <- load_configs(CFG)$projects
+  if (field == "project") { pj <- read_configs(CFG)$projects
     if (!value %in% pj$project) write_cfg(rbind(pj, ensure_cols(data.table(project = value), PROJECT_COLS)[, ..PROJECT_COLS]), CFG$project_dir, "projects", who = "app") }
   if (field == "transect_id" && !is.null(transects) && !value %in% transects$transect_id)
     write_cfg(rbind(transects, ensure_cols(data.table(transect_id = value), TRANSECT_COLS)[, ..TRANSECT_COLS]), CFG$project_dir, "transects", who = "app")

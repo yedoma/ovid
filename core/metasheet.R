@@ -51,8 +51,12 @@ meta_spec <- function(app_fields, project_dir) {
 }
 cfg_path_meta <- function(project_dir, what = c("sheet", "fields", "list"))
   file.path(path.expand(project_dir), "config", switch(match.arg(what), fields = "metadata_fields.csv", list = "metadata.csv", "deployment_sheet.csv"))
-meta_write_spec <- function(spec, project_dir, who = "app") { p <- cfg_path_meta(project_dir, "fields")
-  dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE); backup_cfg(p, spec, who); fwrite_safe(spec[, META_FIELD_COLS, with = FALSE], p) }
+meta_write_spec <- function(spec, project_dir, who = "app") project_guarded(project_dir, function() {
+  p <- cfg_path_meta(project_dir, "fields")
+  dir.create(dirname(p), recursive = TRUE, showWarnings = FALSE)
+  backup_cfg(p, spec, who)
+  fwrite_safe(spec[, META_FIELD_COLS, with = FALSE], p)
+})
 
 # The sheet as written (every value text), with a column for every field of the spec. NULL-safe: no file, no rows.
 meta_read <- function(project_dir, spec) {
