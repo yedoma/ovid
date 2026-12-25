@@ -5,6 +5,22 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (.hobo files left out without a word, 2026-12-24)**
+
+- A U20 or U20L `.hobo` file was set aside when any HOBOware export had the same serial number, even the export of another
+  year. It is now set aside only for an export with a complete reading at every one of its times, as U24-001 files already
+  were. Otherwise the file itself is read.
+- A file that gives its logging interval as 0 takes it from its launch record. HOBOware's export of such a file gives every
+  row the same time, and now makes way for the `.hobo` file.
+- A logger that was launched again can keep its earlier launch time in the file. Times now follow the launch time in UTC,
+  which the file also holds. The file list says when either of these was put right.
+- A file saved after a launch, before its first record, is listed as holding no readings. What follows its header is left
+  over from the deployment before.
+- **Output changes:** Yes, where a download has no export of its own: its readings are added. The added readings of a
+  barologger can give other loggers an air pressure, and so a depth, that they did not have. They can also change which
+  barologger a year is levelled to, and so its depths. Raw readings that were already used keep their values. Every logger
+  file is read once more on the next run.
+
 **Added (clock warning, 2026-12-17)**
 
 - Home and Raw files list used downloads with multiple readings at one timestamp after a scan. The saved file view preserves midnight dates.

@@ -339,8 +339,8 @@ main td,main th{overflow-wrap:normal;word-break:normal;hyphens:none}main table.w
 <table>
 <tr><th>Status</th><th>Meaning</th><th>Read?</th></tr>
 <tr><td>ok</td><td>A file that will be read</td><td>yes</td></tr>
-<tr><td>paired_hobo</td><td>A <code>.hobo</code> with a HOBOware CSV export of the same download. The CSV is read.</td><td>no</td></tr>
-<tr><td>companion_csv</td><td>A Solinst CSV beside its <code>.xle</code> (or the reverse)</td><td>one of the pair</td></tr>
+<tr><td>paired_hobo</td><td>A <code>.hobo</code> whose readings are all in a HOBOware CSV export. The CSV is read.</td><td>no</td></tr>
+<tr><td>companion_csv</td><td>A Solinst CSV beside its <code>.xle</code> (or the reverse), or a HOBOware CSV whose rows all have one time, beside its <code>.hobo</code></td><td>one of the pair</td></tr>
 <tr><td>hobo_without_csv</td><td>An unsupported binary model without a CSV export. Export it from HOBOware (Bulk Export in HOBOware Pro for many files).</td><td>no</td></tr>
 <tr><td>temperature_logger</td><td>A HOBO with temperature but no pressure or conductivity channel (its CSV, the <code>.hobo</code> beside it, or a temperature-only model such as the U12). Read by ovid GT, not WLR.</td><td>no</td></tr>
 <tr><td>duplicate_file</td><td>Byte-identical to another file (same MD5)</td><td>no</td></tr>
@@ -841,8 +841,15 @@ changed, and should be reported as such.</p>
 <h3>When something goes wrong</h3>
 <ul><li>If part of a page fails, a notice says so with a short reference (E- and six characters) and the app carries on. The life-ring button collects versions, logs and the set-up into a troubleshooting zip (no raw data) to send with the reference.</li><li>If the output folder is deleted or moved while the app is open, the pages notice within seconds and show what is left; run again to rebuild it.</li><li>A project folder that cannot be written to (read-only, a locked or full drive), or a file where the output, cache or config folder should be, stops the run before anything is changed, with what to do.</li><li>A set-up table that is damaged or was saved by another program with columns missing is shown with those columns added empty and a notice; nothing changes in the file until it is saved.</li></ul>
 <h3>HOBO .hobo files</h3>
-<p>U20 and U20L .hobo files are read directly when there is no HOBOware CSV export beside them: their header gives the launch time, start delay, logging interval and the logger's own calibration, and each record gives temperature (Steinhart-Hart) and absolute pressure. Checked against the HOBOware export of 200 downloads, 99.4% of values were identical.</p>
-<p>WLR also reads U24-001 conductivity and temperature directly. A matching export takes precedence when it covers all timestamps with both conductivity ranges and temperature. On partial overlaps, WLR prefers complete CSV rows and retains decoded readings for gaps. It uses exported specific conductance where available and calculates the remaining values from conductivity and temperature. The U24 checks used synthetic records. The 200-download comparison above applies only to the pressure loggers.</p>
+<p>U20, U20L and U24-001 .hobo files are read directly. The header gives the launch time, start delay, logging interval and the logger's own calibration. Each record gives temperature (Steinhart-Hart) with absolute pressure (U20 and U20L) or with both conductivity ranges (U24-001).</p>
+<p>A HOBOware CSV export is read in place of its .hobo file when it has a complete reading at every one of the file's times. The export of another download can have the same serial number, so it does not stand in: the .hobo file is then read itself, and the list of raw files says so. Where an export covers part of a download, complete CSV rows come first and the .hobo file gives the rest. WLR uses exported specific conductance where available and calculates the remaining values from conductivity and temperature.</p>
+<p>Checked against the HOBOware exports of 926 downloads (9.9 million readings). In every one, the median difference is at most 0.0005 kPa for pressure and 0.03 µS/cm for conductivity, which is the rounding of the export.</p>
+<p>Three kinds of file need care:</p>
+<ul>
+<li>A file can give its logging interval as 0, and HOBOware's export then gives every row the same time. WLR takes the interval from the file's launch record and reads the .hobo file in place of that export.</li>
+<li>A logger that was launched again can keep its earlier launch time in the file. The times then follow the launch time in UTC, which the file also holds.</li>
+<li>A file saved after a launch but before its first record has no readings of its own, and is listed as no_data_rows. What follows its header is left over from the deployment before.</li>
+</ul>
 <h3>Configuration</h3>
 <p>Configuration (More) exports every set-up table and the settings as one zip, and imports a zip, a single set-up CSV (recognised by its columns) or a workbook with one sheet per table. Nothing changes until the import is applied; the tables it replaces are kept in config/history.</p>
 </section>

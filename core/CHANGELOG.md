@@ -5,6 +5,16 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Fixed (.hobo clock and first record, 2026-12-24)**
+
+- `hobo_decode()` and `hobo_decode_more()` read the clock in one place, `hobo_clock()`. An interval of 0 is taken from the
+  launch record. When the launch record says that the logger was launched again, times follow its UTC launch time. The
+  attribute `clock_note` says what was put right.
+- Both find the first record in one place, `hobo_bits()`. Erased bytes there now end the stream, so a file saved before its
+  first record has no rows. They were skipped as padding, and older memory was read as records.
+- **Output changes:** Only for files with one of these three faults. None of the U12-008 and TidbiT files checked has one,
+  so GT is not expected to change.
+
 **Fixed (table saves and scrolling, 2026-12-16)**
 
 - A refused save keeps edits pending. The editor reports failure and skips new undo entries and column matches. Remembered matches use the project lock and input checks.

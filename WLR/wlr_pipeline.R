@@ -141,7 +141,7 @@ audit_schema(keys = c("site", "logger_id", "timestamp", "column", "old_value"), 
 SKIP_WHY <- c(duplicate_file = "byte-identical copy of another file", empty_file = "empty file", unrecognised_format = "not a HOBO or Solinst file",
               unreadable = "file could not be read", no_data_rows = "file holds no readings", no_serial = "no serial number in the file",
               paired_hobo = "HOBO binary; its HOBOware CSV export is read instead", hobo_without_csv = "HOBO binary of a model not read directly, with no CSV export: export it from HOBOware",
-              companion_csv = "Solinst CSV export of an .xle that is read instead",
+              companion_csv = "CSV export of an .xle or .hobo file that is read instead",
               temperature_logger = "HOBO temperature logger (no pressure or conductivity channel): read by GT, not WLR")
 
 # One serial per logger: Solinst serials with and without a prefix (72028253 / 2028253) become the shorter one.

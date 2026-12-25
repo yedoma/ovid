@@ -411,6 +411,43 @@ local({
         broken[name == "test.hobo", status == "unreadable" && !use && nzchar(note)] &&
           broken[name == "test.csv", use])
 })
+
+# A U20 is set aside only for an export that holds every one of its readings. Synthetic files: four records each.
+local({
+  source(file.path(here, "pages", "fct_outputs.R"), local = TRUE)
+  folder <- tempfile("u20"); dir.create(folder); path <- file.path(folder, "10000009_Bog.hobo"); csv <- file.path(folder, "10000009_Bog.csv")
+  tlv <- function(tag, v) c(as.raw(c(0x88, tag, length(v))), v)
+  bits <- function(x, n) rev(as.integer(intToBits(x))[seq_len(n)])
+  cal <- c(0.826, 0.00346, 0.001584, 2.8e-5, 2.65e-9, 3.87e-7)
+  hobo <- function(interval, erased = FALSE) {                      # launched 2021-08-27 10:19:53 (UTC-7), first record at 23:00
+    head <- c(charToRaw("HOBO"), tlv(5, charToRaw("HOBO U20-001-04 Water Level")), tlv(6, charToRaw("10000009")), tlv(7, as.raw(c(20, 21, 8, 27, 10, 19, 53, 0))),
+              tlv(8, as.raw(c(0, 0, interval))), tlv(34, as.raw(c(1, 0, 0, 16, 40, 187, 219, 57, 0, 178, 39, 14, 16))), tlv(20, charToRaw("GMT-07:00")),
+              tlv(49, writeBin(cal, raw(), size = 4, endian = "big")))
+    st <- c(if (erased) rep(1L, 64), unlist(lapply(9305 + 0:3, function(x) c(bits(x, 14), bits(742, 10)))), rep(1L, 40)); pad <- 4L * ((length(head) + 5L) %/% 4L) - length(head)
+    writeBin(c(head, as.raw(rep(0xff, pad)), packBits(as.integer(matrix(c(st, rep(1L, (-length(st)) %% 8)), 8)[8:1, ]), "raw")), path) }
+  rows <- function(times, kpa) writeLines(c('"Plot Title: 10000009_Bog"', '"#","Date Time, GMT-07:00","Abs Pres, kPa (LGR S/N: 10000009, SEN S/N: 10000009)","Temp, C (LGR S/N: 10000009, SEN S/N: 10000009)"',
+                                            sprintf("%d,%s,%s,2.41", seq_along(times), times, kpa)), csv)
+  scan <- function() discover_files(list(raw_dirs = folder)); own <- function(m) m[name == "10000009_Bog.hobo"]; exp <- function(m) m[name == "10000009_Bog.csv"]
+  joined <- function(m) stitch_serial(m[use == TRUE], list())
+  all4 <- c("08/27/21 11:00:00 PM", "08/28/21 12:00:00 AM", "08/28/21 01:00:00 AM", "08/28/21 02:00:00 AM")
+  hobo(c(14, 16)); rows(c("08/27/22 11:00:00 PM", "08/28/22 12:00:00 AM"), c(101, 102)); m <- scan()
+  check("The export of another download, with the same serial and name, does not hide a U20 file: both are read",
+        own(m)[, use && format == "hobo_decoded" && rows == 4 && grepl("no complete CSV export", note)] && exp(m)[, use && status == "ok" && grepl("U20", model)] && nrow(joined(m)$data) == 6)
+  rows(all4, c(101, 102, 103, 104)); m <- scan()
+  check("An export with all of its readings still stands in for it", own(m)[, !use && status == "paired_hobo" && basename(pair) == basename(csv)] && near(joined(m)$data$pres, c(101, 102, 103, 104)))
+  off <- apply_file_rules(copy(m), data.table(file = "10000009_Bog.csv", action = "ignore", serial = "", offset_hours = "", reason = "test", author = ""))
+  check("Leaving that export out by hand brings the .hobo file back", own(off)[, use && status == "ok" && rows == 4 && is.na(pair)])
+  rows(all4[1:3], c(101, 102, 103)); m <- scan(); j <- joined(m)
+  check("Where an export stops short, its readings are kept and the .hobo file adds the rest", own(m)$use && nrow(j$data) == 4 && near(j$data$pres[1:3], c(101, 102, 103)) && j$data$pres[4] > 104 && j$conflicts == 3)
+  hobo(c(0, 0)); rows(rep(all4[1], 4), c(101, 102, 103, 104)); m <- scan()
+  check("An interval of 0: the hour comes from the launch record and is noted, and the export with one time for every row makes way",
+        own(m)[, use && interval_s == 3600 && rows == 4 && grepl("interval as 0", note)] && exp(m)[, !use && status == "companion_csv" && basename(pair) == "10000009_Bog.hobo"] && nrow(joined(m)$data) == 4)
+  writeBin(charToRaw("\001HOBO U20-001-04 Water Level\00210000009\002Bog\002"), path); m <- scan()
+  check("With no .hobo file to read, that export is left as it is, for the clock warning", exp(m)[, use && status == "ok"] && length(single_time_files(m)) == 1)
+  hobo(c(14, 16), erased = TRUE); rows(all4, c(101, 102, 103, 104)); m <- scan()
+  check("A U20 file saved just after a launch is listed as holding no readings, not as the previous deployment's, and hides no export",
+        own(m)[, !use && status == "no_data_rows" && rows == 0] && exp(m)[, use && status == "ok" && is.na(pair)] && near(joined(m)$data$pres, c(101, 102, 103, 104)))
+})
 cat("temperature loggers are left to GT\n")
 td <- file.path(tempdir(), paste0("wlr_temp_", as.integer(Sys.time()))); dir.create(file.path(td, "2025"), recursive = TRUE)
 hrow <- function(n, v) sprintf("%d,09/0%d/25 01:00:00 PM,%s", n, n, v)

@@ -114,16 +114,18 @@ discover_files <- function(cfg) {
   m
 }
 
-# .hobo -> its HOBOware CSV (same serial; same file stem first, then same plot title, then any CSV of that serial).
+# .hobo -> its HOBOware CSV (same serial; same file stem first, then same plot title, then any CSV of that serial). A .hobo
+#          that core hobo.R can read is set aside only for a CSV that holds a complete reading at every one of its times: the
+#          export of another download can have the same serial, and even the same name. With no such CSV it is read itself.
 #          A .hobo paired with a temperature logger's CSV, or of a temperature-only model with no CSV, is a temperature logger too.
 # .xle  -> its Solinst CSV (same serial and same first and last time stamps); the .xle supplies the data, the CSV is
 #          a cross-check. A Solinst CSV with no .xle supplies the data itself.
 HOBO_TEMP_MODELS <- "U12|UTBI-001|U23|UA-00[12]|UX100|MX220[12]|TidbiT|Pendant"   # temperature-only HOBO models
-# An export from another deployment can have the same serial and name.
-u24_complete <- function(d) {
-  cols <- c("ec_low", "ec_full", "temp")
+# The rows with a complete reading: both conductivity ranges and temperature, or pressure and temperature.
+complete_rows <- function(d) {
+  cols <- c(if (any(c("ec_low", "ec_full") %in% names(d))) c("ec_low", "ec_full") else "pres", "temp")
   if (!all(cols %in% names(d))) return(rep(FALSE, nrow(d)))
-  is.finite(d$ec_low) & is.finite(d$ec_full) & is.finite(d$temp)
+  Reduce(`&`, lapply(cols, function(v) is.finite(d[[v]])))
 }
 
 decoded_metadata <- function(m, i, r) {
@@ -140,28 +142,29 @@ pair_files <- function(m) {
   ok <- m$status == "ok"
   m[ok & format %in% c("hobo_csv", "solinst_xle"), use := TRUE]
   hc <- which((ok | m$status == "temperature_logger") & m$format == "hobo_csv")
-  # .hobo files with no CSV export that core hobo.R can read are decoded in parallel first (read_cached() finds them)
-  dec <- which(ok & m$format == "hobo_binary" & !(m$serial %in% m$serial[hc]) & grepl(WLR_HOBO_MODELS, m$model))
+  # .hobo files that core hobo.R can read are decoded in parallel first (read_cached() finds them)
+  dec <- which(ok & m$format == "hobo_binary" & grepl(WLR_HOBO_MODELS, m$model))
   dec <- dec[!duplicated(m$md5[dec]) & vapply(dec, function(i) is.null(FILE_CACHE[[m$md5[i]]]) &&
              (is.null(READ_CACHE$dir) || !file.exists(cache_file(READ_CACHE$dir, paste(m$md5[i], "hobo_decoded", sep = "_"), READ_CACHE$key))), NA)]
   if (length(dec)) { if (is.null(READ_CACHE$pre)) READ_CACHE$pre <- new.env()
     got <- par_map(dec, function(i) read_logger_file(m$path[i], "hobo_decoded"), what = "decoding .hobo files")
     for (k in seq_along(dec)) if (!inherits(got[[k]], "error")) assign(paste(m$md5[dec[k]], "hobo_decoded", sep = "_"), got[[k]], envir = READ_CACHE$pre) }
   for (i in which(ok & m$format == "hobo_binary")) {
-    cand <- hc[m$serial[hc] == m$serial[i]]
-    if (length(cand) && grepl("U24-001", m$model[i])) {
-      result <- tryCatch(read_cached(m$path[i], m$md5[i], "hobo_decoded"), error = identity)
-      if (inherits(result, "error")) {
-        set(m, i, "note", conditionMessage(result))
+    cand <- hc[m$serial[hc] == m$serial[i]]; r <- NULL
+    if (grepl(WLR_HOBO_MODELS, m$model[i] %||% "")) {
+      r <- tryCatch(read_cached(m$path[i], m$md5[i], "hobo_decoded"), error = identity)
+      if (inherits(r, "error")) {
+        set(m, i, "note", conditionMessage(r))
         set(m, i, "status", "unreadable")
         set(m, i, "use", FALSE)
         next
       }
+      decoded_metadata(m, i, r)                                         # its units (kPa, C), times and rows
+      if (!nrow(r$data)) { set(m, i, "status", "no_data_rows"); next }  # saved after a launch, before its first record
       cand <- cand[vapply(cand, function(j) {
         csv <- read_cached(m$path[j], m$md5[j], "hobo_csv")$data
-        all(result$data$TIMESTAMP %in% csv$TIMESTAMP[u24_complete(csv)])
+        all(r$data$TIMESTAMP %in% csv$TIMESTAMP[complete_rows(csv)])
       }, logical(1))]
-      if (length(cand)) decoded_metadata(m, i, result)
     }
     pick <- cand[stem(m$path[cand]) == stem(m$path[i])]
     if (!length(pick)) pick <- cand[!is.na(m$title[cand]) & trim(m$title[cand]) == trim(m$title[i] %||% "")]
@@ -169,17 +172,23 @@ pair_files <- function(m) {
     if (length(pick)) { set(m, i, "pair", m$path[pick[1]]); set(m, i, "status", if (m$status[pick[1]] == "temperature_logger") "temperature_logger" else "paired_hobo")
       if (is.na(m$model[pick[1]])) set(m, pick[1], "model", m$model[i])
       if (is.na(m$pair[pick[1]])) set(m, pick[1], "pair", m$path[i]) }
-    else if (grepl(WLR_HOBO_MODELS, m$model[i] %||% "")) {
-      set(m, i, "format", "hobo_decoded")
+    else if (!is.null(r)) {
       set(m, i, "use", TRUE)
-      r <- tryCatch(read_cached(m$path[i], m$md5[i], "hobo_decoded"), error = function(e) { set(m, i, "note", conditionMessage(e)); NULL })   # its units (kPa, C), times and rows,
-      if (is.null(r)) { set(m, i, "status", "unreadable"); set(m, i, "use", FALSE); next }                                                  # as a CSV's come from the CSV
-      decoded_metadata(m, i, r)
       set(m, i, "note", trim(paste(m$note[i] %|% "",
-                              "no complete CSV export: records read from the .hobo file itself")))
+                              "no complete CSV export: records read from the .hobo file itself",
+                              if (!is.null(r$meta$clock_note)) paste0("(", r$meta$clock_note, ")"))))
     }
     else set(m, i, "status", if (grepl(HOBO_TEMP_MODELS, m$model[i] %||% "")) "temperature_logger" else "hobo_without_csv")
   }
+  # HOBOware gives every row one time when the file holds its interval as 0: such an export makes way for its .hobo file
+  for (j in hc[which(m$use[hc] & m$rows[hc] > 1 & m$first_ts[hc] == m$last_ts[hc])]) {
+    i <- which(m$use & m$format == "hobo_decoded" & m$serial == m$serial[j] & m$rows == m$rows[j] & m$first_ts == m$first_ts[j] & m$last_ts > m$first_ts)
+    if (!length(i)) next
+    set(m, j, "pair", m$path[i[1]]); set(m, j, "status", "companion_csv"); set(m, j, "use", FALSE)
+    set(m, j, "note", trim(paste(m$note[j] %|% "", "every row has the same time: its .hobo file is read instead")))
+  }
+  # one serial is one logger, so an export with no .hobo of its own takes the model from another download
+  for (j in hc[is.na(m$model[hc])]) { i <- which(m$serial == m$serial[j] & m$format %in% c("hobo_binary", "hobo_decoded") & !is.na(m$model)); if (length(i)) set(m, j, "model", m$model[i[1]]) }
   xl <- which(ok & m$format == "solinst_xle")
   for (i in which(ok & m$format == "solinst_csv")) {
     cand <- xl[m$serial[xl] == m$serial[i] & abs(as.numeric(m$first_ts[xl]) - as.numeric(m$first_ts[i])) < 1 &
@@ -220,7 +229,7 @@ apply_file_rules <- function(m, rules) {
     else problem("file_rules.csv", paste0("row ", k, ": action must be ignore, serial, use, tz, baro or water"))
   }
   # Recheck an export after manual exclusions, reassignment or time corrections.
-  for (i in which(m$status == "paired_hobo" & m$format == "hobo_decoded" & grepl("U24-001", m$model))) {
+  for (i in which(m$status == "paired_hobo" & m$format == "hobo_decoded")) {
     j <- match(m$pair[i], m$path)
     if (is.na(j) || !isTRUE(m$use[j]) || !identical(m$serial[i], m$serial[j]) ||
         !identical(m$tz_override[i], m$tz_override[j]) || !identical(m$kind[i], m$kind[j])) {

@@ -9,6 +9,13 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 - CS removes a logger's error codes (7999, -7999, 6999, -6999) before the corrections over a period. An offset or scale could
   turn a code into a value that stayed as a reading. Stations without such corrections come out the same.
 
+**Fixed (WLR .hobo files left out without a word, 2026-12-24)**
+
+- WLR set a U20 `.hobo` file aside for any export with the same serial number, even another year's. It now reads the file
+  unless an export holds every one of its readings. Files with an interval of 0 or an earlier launch time are read at the
+  right times.
+- **Output changes:** WLR can gain readings, and depths where a barologger's file had been left out. See `WLR/CHANGELOG.md`.
+
 **Fixed (editor saves and scrolling, 2026-12-16)**
 
 - A failed save keeps edits pending. GS and RS long tables now draw 28-pixel rows in Shiny. GS preserves heights on reversed lines and checks elevation IDs.
