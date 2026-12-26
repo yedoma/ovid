@@ -32,7 +32,8 @@
       if (is.null(d) || !p %in% names(d) || !is.numeric(d[[p]])) return(NULL)
       d <- d[!is.na(get(p))]; if (!nrow(d)) return(NULL); d[, `:=`(station = v, stream = "", logger_id = "")]
       a <- aggregate_records(d, p, input$cp_res)
-      data.table(TIMESTAMP = a$TIMESTAMP, value = a[[p]], station = v)[!is.na(value)]
+      data.table(TIMESTAMP = a$TIMESTAMP, value = a[[p]], station = v, from = record_day(min(d$TIMESTAMP)),
+                 to = record_day(max(d$TIMESTAMP)))[!is.na(value)]
     }))
   })
   # one panel per station on one time axis (the shared plot, core/tsview.R); one pointer line reads every station out
@@ -51,7 +52,7 @@
   })
   output$cp_stats <- renderTable({
     d <- cp_data(); req(nrow(d) > 0)
-    d[, .(Values = num(sum(!is.na(value))), From = format(min(TIMESTAMP), "%Y-%m-%d"), To = format(max(TIMESTAMP), "%Y-%m-%d"),
+    d[, .(Values = num(sum(!is.na(value))), From = format(from[1]), To = format(to[1]),
           Min = signif(suppressWarnings(min(value, na.rm = TRUE)), 5), Mean = signif(mean(value, na.rm = TRUE), 5),
           Max = signif(suppressWarnings(max(value, na.rm = TRUE)), 5)), by = .(Station = station)]
   }, striped = FALSE, bordered = FALSE, width = "100%", align = "l")

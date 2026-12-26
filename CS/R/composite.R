@@ -5,7 +5,8 @@
 #   composite  the record's name, e.g. air_temp_old_camp
 #   parameter  the parameter to take (the common name, as on Plot and explore)
 #   station, stream   where to take it from (stream blank = every table of the station, joined as load_station_all does)
-#   start, end the stretch this source may supply (blank = any time; an end date alone covers the whole day)
+#   start, end the stretch this source may supply (blank = any time; a date alone means whole days, which end with the
+#              record stamped 00:00: record_day(), R/derived.R)
 #   priority   1 is preferred; where two sources both have a value at a time, the lower number wins
 #   offset     added to this source's values (blank = 0), to line a source up with the others where a sensor reads high or low
 #   step       blank = every record, or hour / day for means (totals such as rain are summed); read from the first row
@@ -21,9 +22,11 @@ composite_source <- function(r, project_dir) {
                 error = function(e) { problem(paste("combined record", r$composite), paste0(r$station, if (nzchar(r$stream)) paste0(" / ", r$stream), ": ", conditionMessage(e))); NULL })
   if (is.null(d) || !nrow(d)) return(NULL)
   if (!v %in% names(d)) { problem(paste("combined record", r$composite), paste0(r$station, if (nzchar(r$stream)) paste0(" / ", r$stream), " has no parameter '", v, "'")); return(NULL) }
-  s <- parse_time(r$start); e <- parse_time(r$end)
-  if (!is.na(e) && nchar(r$end) <= 10) e <- e + 86399
-  d <- d[!is.na(get(v)) & (is.na(s) | TIMESTAMP >= s) & (is.na(e) | TIMESTAMP <= e)]
+  s <- parse_time(r$start)
+  e <- parse_time(r$end)
+  d <- d[!is.na(get(v))]
+  if (!is.na(s)) d <- d[if (nchar(r$start) <= 10) in_days(TIMESTAMP, from = s) else TIMESTAMP >= s]
+  if (!is.na(e)) d <- d[if (nchar(r$end) <= 10) in_days(TIMESTAMP, to = e) else TIMESTAMP <= e]
   if (!nrow(d)) return(NULL)
   off <- suppressWarnings(as.numeric(r$offset)); if (!length(off) || is.na(off)) off <- 0
   data.table(TIMESTAMP = d$TIMESTAMP, value = as.numeric(d[[v]]) + off, station = r$station,
@@ -33,9 +36,9 @@ composite_source <- function(r, project_dir) {
 # Means over hours or days, per source, before the sources are combined (so a 30-minute source and an hourly one meet on one grid).
 composite_step <- function(d, step, parameter) {
   if (!nzchar(step) || !nrow(d)) return(d)
-  w <- if (step == "hour") 3600 else 86400
   total <- grepl(TOTAL_RX, parameter, ignore.case = TRUE)
-  d[, TIMESTAMP := as.POSIXct(floor(as.numeric(TIMESTAMP) / w) * w, origin = "1970-01-01", tz = "UTC")]
+  hour_of <- function(t) as.POSIXct(floor(as.numeric(t) / 3600) * 3600, origin = "1970-01-01", tz = "UTC")
+  d[, TIMESTAMP := if (step == "day") day_start(record_day(TIMESTAMP)) else hour_of(TIMESTAMP)]
   d[, .(value = if (total) sum(value) else mean(value), n = .N), by = .(TIMESTAMP, station, stream, priority)][, n := NULL][]
 }
 

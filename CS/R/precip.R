@@ -169,8 +169,12 @@ process_gauge <- function(d, g) {
   # a date alone marks the largest bucket step of that day
   dt[, is_manual := FALSE]
   for (m in seq_along(manual)) {
-    i <- if (man_day[m]) { w <- which(as.Date(dt$TIMESTAMP) == as.Date(manual[m]) & !is.na(dt$d_bucket)); if (length(w)) w[which.max(abs(dt$d_bucket[w]))] else integer() }
-         else which(dt$TIMESTAMP >= manual[m] & !is.na(dt$bucket))[1]
+    i <- if (man_day[m]) {
+      w <- which(record_day(dt$TIMESTAMP) == as.Date(manual[m]) & !is.na(dt$d_bucket))
+      if (length(w)) w[which.max(abs(dt$d_bucket[w]))] else integer()
+    } else {
+      which(dt$TIMESTAMP >= manual[m] & !is.na(dt$bucket))[1]
+    }
     if (length(i) && !is.na(i)) set(dt, i, "is_manual", TRUE)
   }
   dt[, cycle0 := cumsum(is_empty | is_manual)]
@@ -205,7 +209,7 @@ process_gauge <- function(d, g) {
   dt[long_gap_acc == TRUE, p_acc := NA_real_]
 
   # --- daily totals and faulty periods ---
-  dt[, Date := as.Date(TIMESTAMP)]
+  dt[, Date := record_day(TIMESTAMP)]
   per_day <- 24 * 60 / interval_min
   daily <- dt[, .(precip_acc_total_mm = if (has_acc) sum(p_acc, na.rm = TRUE) else NA_real_,
                   precip_bucket_mm = sum(p_bucket, na.rm = TRUE), gap_accum_mm = sum_or_na(gap_accum_mm),
@@ -238,7 +242,9 @@ process_gauge <- function(d, g) {
       ge <- trim(g$bucket_only_end %||% "")
       ge_t <- parse_time(ge); if (!is.na(ge_t) && nchar(ge) <= 10) ge_t <- ge_t + 86399
       if (is.na(gs) || is.na(ge_t) || gs > ge_t) stop("Bucket-only window: the start and end must be dates (YYYY-MM-DD, with a time if wanted), start before end")
-      bucket_only_win <- c(gs, ge_t); gd <- daily$Date >= as.Date(gs) & daily$Date <= as.Date(ge_t) & daily$n_records > 0      # days with no records stay missing
+      bucket_only_win <- c(gs, ge_t)
+      # days with no records stay missing
+      gd <- daily$Date >= as.Date(gs) & daily$Date <= record_day(ge_t) & daily$n_records > 0
       daily[gd, `:=`(fault = FALSE, day_fix = "bucket_only_window")]
       i <- which(daily$fault); fault_periods <- if (!length(i)) fault_periods[0] else { r <- cumsum(c(1, diff(i) != 1)); data.table(Start = daily$Date[i[!duplicated(r)]], End = daily$Date[i[!duplicated(r, fromLast = TRUE)]]) } }
     daily[, use_bucket := fault | nzchar(day_fix)]
@@ -380,7 +386,8 @@ apply_undercatch <- function(r, g, cfg) {
             precip_corrected_high_mm = round(ifelse(is.na(precip_mm), NA_real_, ifelse(is.na(collection_efficiency), precip_mm, precip_mm / lim(collection_efficiency, -CE_SIGMA))), 3))]
   dd <- iv[, .(corr = sum(precip_corrected_mm, na.rm = TRUE), raw = sum(precip_mm, na.rm = TRUE), ce = mean(collection_efficiency, na.rm = TRUE),
                lo = sum(precip_corrected_low_mm, na.rm = TRUE), hi = sum(precip_corrected_high_mm, na.rm = TRUE),
-               uncorrected = sum(!is.na(precip_mm) & precip_mm > 0 & is.na(collection_efficiency))), by = .(Date = as.Date(TIMESTAMP))]
+               uncorrected = sum(!is.na(precip_mm) & precip_mm > 0 & is.na(collection_efficiency))),
+           by = .(Date = record_day(TIMESTAMP))]
   da <- r$daily; da[dd, on = "Date", `:=`(.corr = i.corr, .raw = i.raw, .ce = i.ce, .lo = i.lo, .hi = i.hi)]
   # days taken from the bucket as a whole (faulty periods) have no interval values: use the day's mean efficiency
   da[, precip_corrected_mm := round(ifelse(is.na(precip_mm), NA_real_, ifelse(abs(.raw - precip_mm) < 0.01, .corr,

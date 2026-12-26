@@ -25,7 +25,7 @@ local({
 
   # vapour pressure deficit (FAO-56 eq. 11 and Annex 2: e0(25 C) = 3.168 kPa), dew point (Magnus form, Alduchov and Eskridge 1996
   # constants; hand), albedo and net radiation (Oke 1987; hand), wind (Yamartino 1984, US EPA 2000; hand), from a day of records
-  tt <- as.POSIXct("2024-07-01", tz = "UTC") + (0:47) * 1800
+  tt <- as.POSIXct("2024-07-01", tz = "UTC") + (1:48) * 1800
   dd <- data.table(station = "S", stream = "T", TIMESTAMP = tt, logger_id = "1", air_temp = 25, rh = 50, sw_in = c(rep(0, 12), rep(400, 24), rep(0, 12)), sw_out = c(rep(0, 12), rep(80, 24), rep(0, 12)),
                    lw_in = 300, lw_out = 350, wind_speed = 2, wind_dir = rep(c(350, 10), 24))
   cf <- list(sites = data.table(station = character(), latitude = character(), elevation_m = character(), wind_height_m = character(), snow_sensor_height_m = character()), calib = NULL)
@@ -44,7 +44,9 @@ local({
   # zenith (Fausto et al. 2026), at the middle of each record, so a dim record at high sun counts and a bright one at low sun does not
   el <- sun_elevation(as.POSIXct("2024-06-20 20:07", tz = "UTC") + c(-600, 0, 600), 61.3, -121.3, 0)
   check("the sun's height by Spencer's series: 52.1 degrees at local noon on the June solstice at 61.3 N, highest at 20:07 UTC (hand)", eq(el[2], 52.1, 0.1) && el[2] > el[1] && el[2] > el[3])
-  tz <- as.POSIXct("2024-06-20", tz = "UTC") + (0:47) * 1800; st <- data.table(station = "S", latitude = "61.3", longitude = "-121.3", utc_offset_hours = "-7", snow_sensor_height_m = NA_character_)
+  tz <- as.POSIXct("2024-06-20", tz = "UTC") + (1:48) * 1800
+  st <- data.table(station = "S", latitude = "61.3", longitude = "-121.3", utc_offset_hours = "-7",
+                   snow_sensor_height_m = NA_character_)
   zn <- site_zenith(tz - 900, st); si_ <- ifelse(zn < 70, 400, ifelse(zn < 90, 200, 0)); si_[which(zn < 70)[1]] <- 30; so_ <- ifelse(zn < 70, 0.2 * si_, 0.75 * si_)
   az <- derive_products(data.table(station = "S", stream = "T", TIMESTAMP = tz, logger_id = "1", sw_in = si_, sw_out = so_), list(sites = st, calib = NULL), CFG)
   check("with station coordinates, the day's albedo uses the records with the sun within 70 degrees of the zenith, also below 50 W/m2 (hand: 0.2; low-sun records at 0.75 left out)",

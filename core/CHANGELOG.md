@@ -5,6 +5,13 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Added (records stamped at the end of their interval, 2026-12-25)**
+
+- `ts_view_send(stamp_end = TRUE)`: in the shared chart's daily, monthly and annual views a record stamped 00:00 counts for
+  the day before. The period in the chart's heading, its caption and its file names ends with that day too. CS uses it for
+  its loggers' records. The chart is now version 1.6.0.
+- **Output changes:** None. It is off unless an app asks for it, so WLR and GT draw as before.
+
 **Fixed (.hobo clock and first record, 2026-12-24)**
 
 - `hobo_decode()` and `hobo_decode_more()` read the clock in one place, `hobo_clock()`. An interval of 0 is taken from the

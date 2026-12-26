@@ -43,6 +43,8 @@ sp_cs_empty_report <- function(run) {
     summary = "No dated station records are available. Check the station dates and read the data again.",
     figures = c("Stations with dated records" = "0"), record = c(run = run$run_id %||% "Unavailable"))
 }
+# The day a first or last record counts for, as text: a record stamped 00:00 ends the day before (record_day()).
+sp_cs_day <- function(t) format(record_day(t))
 sp_cs_range <- function(x, fun) if (any(is.finite(x))) fun(x[is.finite(x)]) else as.POSIXct(NA_character_, tz = "UTC")
 
 sp_cs_chr <- function(d, cols) { d <- as.data.table(d); for (v in names(d)) set(d, j = v, value = { x <- as.character(d[[v]]); x[is.na(x)] <- ""; x }); ensure_cols(d, cols) }
@@ -65,7 +67,7 @@ sp_cs_facts <- function(o, pd) {
     days <- if (!is.null(d) && "records" %in% names(d)) sum(d$records > 0, na.rm = TRUE) else NA_integer_
     start <- sp_cs_range(x$first_t[x$dated], min)
     finish <- sp_cs_range(x$last_t[x$dated], max)
-    span <- as.integer(as.Date(finish) - as.Date(start)) + 1L
+    span <- as.integer(record_day(finish) - record_day(start)) + 1L
     b <- if (!is.null(o$pstats) && nrow(o$pstats)) o$pstats[station == k & grepl("^battery_v", parameter)] else data.table()
     lo <- suppressWarnings(min(as.numeric(b$p01 %||% numeric()), na.rm = TRUE)); us <- suppressWarnings(min(as.numeric(b$typical_min %||% numeric()), na.rm = TRUE))
     data.table(station = k, first = start, last = finish, records = sum(x$records, na.rm = TRUE), days = days, span = span,
@@ -74,7 +76,7 @@ sp_cs_facts <- function(o, pd) {
   need <- CFG$min_complete %||% 0.8
   f[, level := fifelse(records == 0 | is.na(span) | span < 1L, "off", fifelse(behind > SP_CS_STOPPED_DAYS, "error",
                 fifelse((!is.na(battery) & !is.na(battery_usual) & battery < battery_usual) | (!is.na(days) & days / span < need), "warn", "ok")))]
-  f[, note := fifelse(level == "error", paste0("No data after ", format(last, "%Y-%m-%d"), "."),
+  f[, note := fifelse(level == "error", paste0("No data after ", sp_cs_day(last), "."),
               fifelse(level == "warn" & !is.na(battery) & !is.na(battery_usual) & battery < battery_usual,
                       sprintf("Battery fell to %.1f V; the project's guide gives %.1f V as the usual lowest.", battery, battery_usual),
               fifelse(level == "warn", sprintf("Days with data cover %.0f %% of the period.", 100 * days / span), "")))]
@@ -148,7 +150,9 @@ simple_server <- function(input, output, session, std) {
       tags$dt("Loggers"), tags$dd(num(uniqueN(o$registry$logger_id))),
       tags$dt("Stations"), tags$dd(num(uniqueN(o$stations$station))),
       tags$dt("Records"), tags$dd(num(sum(o$stations$records))),
-      tags$dt("Period"), tags$dd(if (!is.null(dated) && nrow(dated)) paste(format(min(dated$first), "%Y-%m-%d"), "to", format(max(dated$last), "%Y-%m-%d")) else "Unavailable"),
+      tags$dt("Period"),
+      tags$dd(if (!is.null(dated) && nrow(dated)) paste(sp_cs_day(min(dated$first)), "to", sp_cs_day(max(dated$last)))
+              else "Unavailable"),
       tags$dt("Problems"), tags$dd(if (nrow(o$problems)) paste(nrow(o$problems), "(listed in the Standard view, Loggers and files)") else "none"),
       tags$dt("Read"), tags$dd(if (!is.null(r)) r$started else format(o$when, "%Y-%m-%d %H:%M")))
   })
@@ -264,17 +268,20 @@ simple_server <- function(input, output, session, std) {
       ggplot2::scale_colour_viridis_d(end = 0.85) + ggplot2::labs(x = NULL, y = "Air temperature (°C)", colour = NULL) + ggplot2::theme_minimal(base_size = 9) +
       ggplot2::theme(legend.position = "bottom", panel.grid.minor = ggplot2::element_blank()) else NULL
     simple_report_doc(paste("Field check:", nm),
-      meta = c(paste(nrow(f), "stations"), paste(format(min(f$first), "%Y-%m-%d"), "to", format(max(f$last), "%Y-%m-%d")), if (!is.null(r)) paste(num(as.integer(r$files_read)), "files read")),
+      meta = c(paste(nrow(f), "stations"), paste(sp_cs_day(min(f$first)), "to", sp_cs_day(max(f$last))),
+               if (!is.null(r)) paste(num(as.integer(r$files_read)), "files read")),
       summary = sprintf("%d of %d stations were recording up to the newest record (%s). Daily coverage across station periods: %s.%s",
-                        nrow(f) - sum(f$level == "error"), nrow(f), format(x$newest, "%Y-%m-%d"), coverage,
+                        nrow(f) - sum(f$level == "error"), nrow(f), sp_cs_day(x$newest), coverage,
                         if (nrow(f) - ok) paste0(" ", nrow(f) - ok, " station", if (nrow(f) - ok > 1) "s have" else " has", " something to look at: see the table.") else ""),
       figures = c(Stations = as.character(nrow(f)), `Days with data` = coverage, Records = num(sum(f$records)),
                   `Air temperature` = if (nrow(air)) sprintf("%.1f °C", mean(air[, .(m = mean(v, na.rm = TRUE)), by = station]$m, na.rm = TRUE)) else "—"),
       notes = c(Stations = "with records", `Days with data` = paste0("a day counts at ≥ ", need, " % of its records"), Records = "as logged, after the quality rules",
                 `Air temperature` = "mean of each station's daily means (L2)"),
       plot = plot, plot_caption = "Daily mean air temperature at each station, quality checked as the project sets (level L2).",
-      avail = avail, table = f[, .(Station = station, First = format(first, "%Y-%m-%d"), Last = format(last, "%Y-%m-%d"), `Days with data` = days, `Of days` = span,
-                                    `Battery lowest (V)` = round(battery, 1), Note = note)], table_caption = "Stations",
+      avail = avail,
+      table = f[, .(Station = station, First = sp_cs_day(first), Last = sp_cs_day(last), `Days with data` = days,
+                    `Of days` = span, `Battery lowest (V)` = round(battery, 1), Note = note)],
+      table_caption = "Stations",
       methods = c(paste0("Records read as logged; duplicate records and corrupt timestamps left out and clocks corrected as the project sets, every change in output/audit (ovid CS pipeline ", APP_VERSION, ")."),
                   "Quality rules and removals as the project sets them: level L2 (L0 raw, L1 clock and duplicates, L2 quality checked).",
                   paste0("Daily mean or total given when at least ", need, " % of the day's records are there: WMO (2017) WMO Guidelines on the Calculation of Climate Normals, WMO-No. 1203; WMO (2018) Guide to Climatological Practices, WMO-No. 100."),
@@ -289,7 +296,8 @@ simple_server <- function(input, output, session, std) {
     content = function(file) { x <- facts(); r <- last_run(); dir <- tempfile("daily"); dir.create(dir)
       fs <- unlist(lapply(names(x$daily), function(k) { d <- x$daily[[k]]; if (is.null(d)) return(NULL); f <- file.path(dir, paste0("daily_", safe_name(k), ".csv")); fwrite(d, f); basename(f) }))
       writeLines(c(paste("Daily values from ovid CS, Simple view,", format(Sys.time(), "%Y-%m-%d %H:%M")), "",
-        "One file per station: its table with the most records. Date is the day; records the number of records that day.",
+        "One file per station: its table with the most records. Date is the day; records the number of records that",
+        "day (a logger stamps a record at the end of its interval, so one stamped 00:00 counts for the day before).",
         "Each other column is the day's mean (or total for rain and snow; _min and _max the day's extremes) of that parameter,",
         "quality checked as the project sets (level L2).",
         paste0("A day has a value when at least ", round(100 * (CFG$min_complete %||% 0.8)), " % of its records are there: WMO (2017) WMO-No. 1203; WMO (2018) WMO-No. 100."), "",

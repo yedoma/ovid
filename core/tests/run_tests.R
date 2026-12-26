@@ -1485,6 +1485,77 @@ local({ js <- paste(readLines(file.path(CORE_DIR, "www", "tsview.js"), warn = FA
   check("the Precipitation switch is hidden when no plot has precipitation to draw (it showed On and drew nothing)",
         grepl("data-tsv-opt=\"bars\"", js, fixed = TRUE) && grepl("l.hidden = !anyBars", js, fixed = TRUE)) })
 
+cat("records stamped at the end of their interval in the chart's daily to annual views (tsview.js, stamp_end)\n")
+if (requireNamespace("V8", quietly = TRUE) && requireNamespace("shiny", quietly = TRUE)) local({
+  suppressMessages(library(shiny))
+  source(file.path(CORE_DIR, "tsview.R"), local = TRUE)
+  js <- paste(readLines(file.path(CORE_DIR, "www", "tsview.js"), warn = FALSE), collapse = "\n")
+  part <- function(rx) regmatches(js, regexpr(rx, js, perl = TRUE))
+  cx <- V8::v8()
+  cx$eval("var DAY = 86400, O = {};")
+  cx$eval(part("var MIN = [^;]*;"))
+  cx$eval(part("(?s)function bkey\\(.*?(?=\n\n  function Plot\\()"))
+  # what the chart draws for a series at one setting of the view bar
+  view <- function(agg, t, v, stamp_end) {
+    cx$assign("s", list(t = as.numeric(t), v = v))
+    cx$eval(sprintf("O.agg = '%s'; var r = agg({step: 1800, d: {stamp_end: %s}}, s, 'v');", agg, tolower(stamp_end)))
+    cx$get("r")
+  }
+  midnight <- as.numeric(as.POSIXct("2022-12-31", tz = "UTC"))
+  t <- midnight + 1800 * (1:96)                                          # 31 December 00:30 to 2 January 00:00
+  v <- rep(c(1, 3), each = 48)
+  days <- view("daily", t, v, TRUE)
+  check("two full days of half hours are two full days, the record stamped 00:00 with the day that just ended",
+        identical(as.numeric(days$t), midnight + 43200 + c(0, 86400)) && identical(as.numeric(days$v), c(1, 3)) &&
+          all(days$ok))
+  check("the month and the year end with it too",
+        identical(as.numeric(view("monthly", t, v, TRUE)$v), c(1, 3)) &&
+          identical(as.numeric(view("annual", t, v, TRUE)$v), c(1, 3)))
+  plain <- view("daily", t, v, FALSE)
+  check("without the rule (WLR and GT) a record counts for the date it shows, as before",
+        length(plain$t) == 3 && identical(plain$ok, c(TRUE, TRUE, FALSE)) &&
+          isTRUE(all.equal(plain$v, c(1, 142 / 48, 3))))
+  check("the hourly view is the same with and without the rule",
+        identical(view("hourly", t, v, TRUE), view("hourly", t, v, FALSE)))
+
+  # the first and last day of the view, as its heading, its caption and its file names give them
+  cx$eval("var P = {};")
+  cx$eval(part("(?s)P\\.days = function.*?\n  };"))
+  days_of <- function(from, to, first, stamp_end) {
+    cx$eval(sprintf("P.d = {stamp_end: %s};", tolower(stamp_end)))
+    cx$eval(sprintf("P.win = function(){ return [%f, %f]; };", from, to))
+    cx$eval(sprintf("P.rng = function(){ return [%f, %f]; };", first, to))
+    format(as.POSIXct(cx$get("P.days()"), origin = "1970-01-01", tz = "UTC"), "%d %b")
+  }
+  day <- 86400
+  check("a view that ends with the record stamped 00:00 ends with the day before",
+        identical(days_of(midnight + 1800, midnight + 2 * day, midnight + 1800, TRUE), c("31 Dec", "01 Jan")))
+  check("so a daily table is headed by the days it describes, and a week chosen in the bar by seven days",
+        identical(days_of(midnight + day, midnight + 3 * day, midnight + day, TRUE), c("31 Dec", "02 Jan")) &&
+          identical(days_of(midnight, midnight + 7 * day, midnight - 30 * day, TRUE), c("31 Dec", "06 Jan")))
+  check("without the rule the dates are those of the records",
+        identical(days_of(midnight + day, midnight + 3 * day, midnight + day, FALSE), c("01 Jan", "03 Jan")))
+  check("the heading, the caption and the file names take their dates from there",
+        lengths(regmatches(js, gregexpr("this.days()", js, fixed = TRUE))) == 3 &&
+          !grepl("fd(v0)", js, fixed = TRUE) && !grepl("ft(w[0]).slice", js, fixed = TRUE))
+
+  sent <- NULL
+  session <- list(sendCustomMessage = function(type, msg) sent <<- msg)
+  utc <- as.POSIXct(t, origin = "1970-01-01", tz = "UTC")
+  ts_view_send(session, "p", utc, list(list(name = "a", v = v)), stamp_end = TRUE)
+  on <- sent$stamp_end
+  ts_view_send(session, "p", utc, list(list(name = "a", v = v)))
+  check("the page says when its records are stamped so; off unless it does",
+        isTRUE(on) && identical(sent$stamp_end, FALSE))
+  TSV_MAX_POINTS <- 200                                    # so 288 ten-minute records are sent as half-hour totals
+  ten <- as.POSIXct(midnight + 600 * (1:288), origin = "1970-01-01", tz = "UTC")
+  ts_view_send(session, "p", ten, list(list(name = "rain", v = rep(c(1, 0), each = 144), sum = TRUE)), stamp_end = TRUE)
+  half <- sent$series[[1]]
+  check("records too many to send are put in their day before they are sent, and the browser does not move them again",
+        sent$binned && identical(sent$stamp_end, FALSE) && length(half$t) == 96 &&
+          identical(as.numeric(tapply(half$v, floor(half$t / 86400), sum)), c(144, 0)))
+})
+
 cat("the tabs layout: one bar, pages on the left (shell.R)\n")
 if (requireNamespace("shiny", quietly = TRUE)) local({ suppressMessages(library(shiny)); for (.f in c("theme", "shell", "flow")) source(file.path(CORE_DIR, paste0(.f, ".R")), local = TRUE)
   h <- as.character(ovid_page("CS", olive_crt_palette(), layout = "tabs", settings = "Settings", strip = span("strip"), strip_on = c("Explore", "Home"),

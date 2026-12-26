@@ -21,7 +21,8 @@
 #
 #   ts_view(id)                          the plot (put it where it should show)
 #   ts_viewbar(sum = FALSE, precip)      the view bar for every plot on the page
-#   ts_view_send(session, id, t, series, step, zone, issues, wb, bars, focus, same_scale, events, sources, title, site, level, caption, file)
+#   ts_view_send(session, id, t, series, step, zone, issues, wb, bars, focus, same_scale, events, sources, title, site,
+#                level, caption, file, stamp_end)
 #                                        its data: t are the record times (POSIXct, logger time), series a list of
 #                                        list(name, key = name (the Workbench's name for it), unit, v, raw = NULL, fill = NULL, sum = FALSE, digits = 2,
 #                                        marks = list(t, v, label): points drawn as diamonds, such as manual levels;
@@ -36,6 +37,9 @@
 #                                        marks$text: a label for each mark. spans = data frame t0, t1, label (and kind): shaded in
 #                                        grey (out of the water, removed by hand); kind "absent" is hatched (not deployed,
 #                                        deployments.R absent_spans()). height: each panel's height.
+#                                        stamp_end = TRUE: records are stamped at the end of their interval (Campbell
+#                                        loggers), so in the daily, monthly and annual views one stamped 00:00 counts
+#                                        for the day before, and the period written with the chart ends with that day
 #   input$<id>_sel                       the selected stretch, list(t0, t1, key, lo, hi) in seconds, or NULL when there is
 #                                        none; key, lo and hi are the value band's (dragged on a panel's value axis), else NULL
 #   ts_view_close(session, id, t0, t1)   Look closer from the server
@@ -49,7 +53,7 @@
 #
 # Raw data are never changed here; the spline, means and totals are drawn only.
 
-OVID_TSVIEW_VERSION <- "1.5.0"
+OVID_TSVIEW_VERSION <- "1.6.0"
 TSV_MAX_POINTS <- 250000                      # more records than this per series are sent as half-hourly means
 
 ts_view <- function(id, height = 200, class = NULL)
@@ -86,16 +90,20 @@ ts_viewbar <- function(precip = FALSE, note = NULL)
 # Save data (the title over the saved image, the site and processing level in its caption, a method line, the file name).
 ts_view_send <- function(session, id, t, series, step = NULL, zone = "", issues = NULL, wb = NULL, bars = NULL, focus = NULL, same_scale = FALSE,
                          events = NULL, sources = NULL, title = NULL, site = NULL, level = NULL, caption = NULL, file = NULL,
-                         spans = NULL, actions = NULL, ask = NULL, height = NULL) {
+                         spans = NULL, actions = NULL, ask = NULL, height = NULL, stamp_end = FALSE) {
   tt <- as.numeric(t); o <- order(tt); tt <- tt[o]
   if (is.null(step)) step <- if (length(tt) > 1) stats::median(diff(tt), na.rm = TRUE) else 1800
   binned <- length(tt) > TSV_MAX_POINTS && step < 1800
+  # half-hourly means are dated by their start: a record stamped 00:00 goes into the last half hour of its day
+  tb <- if (isTRUE(stamp_end)) tt - (tt %% 86400 == 0) else tt
   ser <- lapply(series, function(s) {
     v <- as.numeric(s$v)[o]; raw <- if (!is.null(s$raw)) as.numeric(s$raw)[o]; fill <- if (!is.null(s$fill)) as.integer(as.logical(s$fill)[o])
     ref <- if (!is.null(s$ref$v)) as.numeric(s$ref$v)[o]                     # a second series drawn as its own thin line in the same panel
     tv <- tt
-    if (binned) { b <- .tsv_bin(tt, v, isTRUE(s$sum)); tv <- b$t; v <- b$v
-      if (!is.null(raw)) raw <- .tsv_bin(tt, raw, isTRUE(s$sum))$v; if (!is.null(ref)) ref <- .tsv_bin(tt, ref, FALSE)$v; if (!is.null(fill)) fill <- as.integer(.tsv_bin(tt, fill, TRUE)$v > 0) }
+    if (binned) { b <- .tsv_bin(tb, v, isTRUE(s$sum)); tv <- b$t; v <- b$v
+      if (!is.null(raw)) raw <- .tsv_bin(tb, raw, isTRUE(s$sum))$v
+      if (!is.null(ref)) ref <- .tsv_bin(tb, ref, FALSE)$v
+      if (!is.null(fill)) fill <- as.integer(.tsv_bin(tb, fill, TRUE)$v > 0) }
     changed <- !is.null(raw) && any(xor(is.na(raw), is.na(v)) | (!is.na(raw) & !is.na(v) & abs(raw - v) > 1e-9))
     list(name = s$name, key = s$key %||% s$name, unit = s$unit %||% "", t = tv, v = .tsv_num(v), raw = if (changed) .tsv_num(raw), fill = if (!is.null(fill) && any(fill > 0, na.rm = TRUE)) fill,
          sum = isTRUE(s$sum), digits = s$digits %||% 2, ref = if (!is.null(ref) && any(!is.na(ref))) .tsv_num(ref), refname = s$ref$name %||% "",
@@ -112,7 +120,8 @@ ts_view_send <- function(session, id, t, series, step = NULL, zone = "", issues 
   session$sendCustomMessage("tsv", list(id = id, step = if (binned) 1800 else step, binned = binned, zone = zone, series = ser,
                                         issues = iss, wb = wb, bars = bb, focus = if (!is.null(focus)) as.numeric(focus), same = isTRUE(same_scale),
                                         events = ev, sources = src, title = title, site = site, level = level, caption = caption, file = file,
-                                        spans = sp, actions = actions, ask = ask, height = height))
+                                        spans = sp, actions = actions, ask = ask, height = height,
+                                        stamp_end = isTRUE(stamp_end) && !binned))
 }
 
 # After an action from the plot was written: clear the selection and say so, with Undo when the set-up table store kept the

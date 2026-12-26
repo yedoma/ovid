@@ -4,6 +4,14 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 ## Unreleased: v1.1.0 candidate (core 1.16.0, CS 1.12.0, WLR 0.13.0, GT 1.9.0, GS 0.6.0, RS 0.7.0; not tagged)
 
+**Fixed (CS days, 2026-12-25)**
+
+- CS counted a record stamped 00:00 for the day that starts then. A logger stamps a record at the end of its interval, so it
+  now counts for the day that just ended. The loggers' own daily tables, stamped 00:00 the next morning, were listed one day
+  late and are now on the day they describe.
+- **Output changes:** Yes. CS's daily values can change by one record, the values of the loggers' own daily tables move to
+  the day before, and monthly and yearly values can change with them. See `CS/CHANGELOG.md`.
+
 **Fixed (WLR barologger groups, 2026-12-25)**
 
 - WLR put a site added to a season into that season's first barologger group, even one from another study area at another

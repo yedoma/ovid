@@ -10,4 +10,7 @@
   gb <- group_by_server("gb", cs_gb_files, pd, cs_gb_deps, open = function(r) { s <- cs_gb_deps(); s <- if (!is.null(s)) s[serial == r$serial] else NULL
     st <- if (!is.null(s) && nrow(s)) s$name[1] else r$serial
     strip_cur(st); updateSelectInput(session, "ex_station", selected = st)
-    if (!is.na(r$first) && !is.na(r$last)) updateDateRangeInput(session, "ex_dates", start = as.Date(r$first), end = as.Date(r$last)); go("Explore") })
+    if (!is.na(r$first) && !is.na(r$last)) {
+      updateDateRangeInput(session, "ex_dates", start = record_day(r$first), end = record_day(r$last))
+    }
+    go("Explore") })

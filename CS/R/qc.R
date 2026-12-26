@@ -155,9 +155,14 @@ neighbour_checks <- function(daily, cfg) {
   for (p in unique(L$parameter)) {
     w <- L[parameter == p]; if (uniqueN(w$key) < 3) next
     per <- neighbour_periods(neighbour_days(w[, .(id = key, date = Date, value)], floor = if (p %in% names(floor_by)) floor_by[[p]] else 0))
-    for (i in seq_len(nrow(per))) { ks <- strsplit(per$id[i], "__", fixed = TRUE)[[1]]
-      flag_ranges(ks[1], ks[2], p, as.POSIXct(format(per$start[i]), tz = "UTC"), as.POSIXct(format(per$end[i]), tz = "UTC") + 86399, per$days[i], "differs_from_other_stations",
-                  paste0("daily mean departs from the other stations by up to ", per$largest[i], " more than usual (days, not records)")) }
+    for (i in seq_len(nrow(per))) {
+      ks <- strsplit(per$id[i], "__", fixed = TRUE)[[1]]
+      # those days' records: from after the first day's 00:00 to the 00:00 that ends the last (record_day())
+      flag_ranges(ks[1], ks[2], p, day_start(per$start[i]) + 1, day_start(per$end[i] + 1), per$days[i],
+                  "differs_from_other_stations",
+                  paste0("daily mean departs from the other stations by up to ", per$largest[i],
+                         " more than usual (days, not records)"))
+    }
   }
   invisible(NULL)
 }

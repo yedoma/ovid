@@ -184,6 +184,10 @@ battery_v_min and panel_temp left out, `source_file` shortened):
 Water year 2022 runs 1 Oct 2021 to 30 Sep 2022; the data start on 1 Jan
 2022, so it has 273 days and is incomplete (needs 0.8 × 365 = 292).
 
+These daily, monthly and water-year values were made before 25 December
+2026, when a record stamped 00:00 still counted for the day that starts
+then (section 11). A run today can differ from them by one record.
+
 **audit/file_audit.csv** (the 2022-08 download): status ok, read 8,928,
 in output 4,464, dropped 4,464 (all `duplicate_record`: the July half
 was already in the July file), reconciles TRUE.
@@ -647,9 +651,17 @@ filed twice under two names.
 albedo_calc = 0.800, net_rad_calc = 600 − 480 + 250 − 310 = 60 W/m².
 
 
-A day is the calendar date of the logger time stamp. Totals (names
-matching `^(rain|precip)`, `_Tot$`, `_mm_Tot`) are summed; everything
-else is averaged.
+A day ends with the record stamped 00:00. A logger stamps a record at
+the end of its interval (CRBasic, `DataInterval`), so that record holds
+the last interval of the day that just ended. A half-hourly day runs
+from 00:30 to 00:00, and a logger's own daily table, stamped 00:00 the
+next morning, is listed under the day it describes. Months, water years
+and a period chosen on Plot and explore or Export end the same way.
+Before 25 December 2026 such a record counted for the day that starts
+at 00:00.
+
+Totals (names matching `^(rain|precip)`, `_Tot$`, `_mm_Tot`) are
+summed; everything else is averaged.
 
 <div class="f">
 

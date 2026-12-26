@@ -1,5 +1,5 @@
 TIMESTAMP,precip_mm,source,qc_flag,precip_class,precip_acc_total_mm,precip_bucket_mm,acc_total,bucket,bucket_filled,bucket_cycle,source_file,collection_efficiency,precip_corrected_mm,precip_corrected_low_mm,precip_corrected_high_mm
-2024-07-01 00:00:00,"",none,low_confidence_period,"",0,0,68.16,329.4,329.4,0,CR1000_46001_Pluvio_SiteA_Table1.dat,1,"","",""
+2024-07-01 00:00:00,0,acc_total,good,"",0,0,68.16,329.4,329.4,0,CR1000_46001_Pluvio_SiteA_Table1.dat,1,0,0,0
 2024-07-01 00:30:00,"",none,low_confidence_period,"",0.2,0.1,68.36,329.5,329.5,0,CR1000_46001_Pluvio_SiteA_Table1.dat,1,"","",""
 2024-07-01 01:00:00,"",none,low_confidence_period,"",0.12,0,68.48,329.4,329.5,0,CR1000_46001_Pluvio_SiteA_Table1.dat,1,"","",""
 2024-07-01 01:30:00,"",none,low_confidence_period,"",0,0,68.48,329.3,329.5,0,CR1000_46001_Pluvio_SiteA_Table1.dat,1,"","",""
