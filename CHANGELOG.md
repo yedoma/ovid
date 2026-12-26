@@ -4,6 +4,12 @@ The whole bundle at a glance, newest first. Each app and the core have their own
 
 ## Unreleased: v1.1.0 candidate (core 1.16.0, CS 1.12.0, WLR 0.13.0, GT 1.9.0, GS 0.6.0, RS 0.7.0; not tagged)
 
+**Added (guides from the launcher, 2026-12-26)**
+
+- The ovid launcher has a Guides button beside Quit. It opens the page of all guides, or the system overview when only
+  the apps' folder is there.
+- **Output changes:** None.
+
 **Fixed (CS days, 2026-12-25)**
 
 - CS counted a record stamped 00:00 for the day that starts then. A logger stamps a record at the end of its interval, so it
