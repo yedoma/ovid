@@ -225,18 +225,24 @@ local({ for (.f in c("cache", "manifest")) source(file.path(CORE_DIR, paste0(.f,
   APP_NAME <- "Ovid Core // TEST"; say <- function(...) invisible()
   base <- tempfile("lockt"); dir.create(base); base <- normalizePath(base, winslash = "/")
   rs <- file.path(R.home("bin"), if (.Platform$OS.type == "windows") "Rscript.exe" else "Rscript")
-  child <- file.path(base, "child.R")                   # takes the lock when told to go, works for `hold` seconds inside it, releases it
+  # Takes the lock when told to go, keeps it until every process has answered (45 s at most), then releases it. A fixed
+  # 3 s was too short on Windows, where R retries a refused rename for 5 s: a second process then found the lock free.
+  child <- file.path(base, "child.R")
   writeLines(c("a <- commandArgs(TRUE); suppressMessages(library(data.table)); APP_NAME <- 'Ovid Core // TEST'",
                "for (f in c('util', 'audit', 'cache', 'manifest')) source(file.path(a[1], paste0(f, '.R')))",
                "writeLines('', file.path(a[3], paste0('ready_', Sys.getpid()))); while (!file.exists(file.path(a[3], 'go'))) Sys.sleep(0.01)",
                "lk <- tryCatch(project_lock(list(project_dir = a[2])), error = function(e) NULL)",
                "if (is.null(lk)) { cat('refused\\n', file = file.path(a[3], paste0('out_', Sys.getpid()))); quit(save = 'no') }",
                "cat('enter', format(Sys.time(), '%OS3'), '\\n', file = file.path(a[3], paste0('out_', Sys.getpid())))",
-               "Sys.sleep(as.numeric(a[4])); ok <- lock_owned(lk); project_unlock(lk)",
+               "t0 <- Sys.time()",
+               "answered <- function() length(list.files(a[3], '^out_')) >= as.integer(a[4])",
+               "while (!answered() && difftime(Sys.time(), t0, units = 'secs') < 45) Sys.sleep(0.05)",
+               "ok <- lock_owned(lk)",
+               "project_unlock(lk)",
                "cat('leave', ok, '\\n', file = file.path(a[3], paste0('out_', Sys.getpid())), append = TRUE)"), child)
-  race <- function(pd, n = 4, hold = 3) {             # n processes released at once; returns what each wrote
+  race <- function(pd, n = 4) {                       # n processes released at once; returns what each wrote
     sig <- file.path(base, basename(tempfile("sig"))); dir.create(sig)
-    for (i in seq_len(n)) system2(rs, c("--vanilla", shQuote(child), shQuote(CORE_DIR), shQuote(pd), shQuote(sig), hold), wait = FALSE,
+    for (i in seq_len(n)) system2(rs, c("--vanilla", shQuote(child), shQuote(CORE_DIR), shQuote(pd), shQuote(sig), n), wait = FALSE,
                                   stdout = file.path(sig, paste0("log_", i, ".txt")), stderr = file.path(sig, paste0("err_", i, ".txt")))
     t0 <- Sys.time(); while (length(list.files(sig, "^ready_")) < n && difftime(Sys.time(), t0, units = "secs") < 60) Sys.sleep(0.05)
     writeLines("", file.path(sig, "go"))
