@@ -21,8 +21,9 @@ With the portable runtime nothing else is needed; otherwise R 4.x (<https://cran
 the R packages it needs, which takes a few minutes.
 
 - **Mac:** double-click `Open ovid.command`. A small window lists the five apps: pick one and press Open (or Enter, or Cmd 1–5).
-  Each app opens in your browser and keeps running until you press Stop or quit the launcher. The first time, right-click >
-  Open if macOS warns. `Open CS (Mac).command` (or WLR, GT, GS, RS) still opens one app on its own.
+  Each app opens in your browser and keeps running until you press Stop or quit the launcher. **Guides** opens the
+  guides to all five apps. The first time, right-click > Open if macOS warns. `Open CS (Mac).command` (or WLR, GT, GS,
+  RS) still opens one app on its own.
 - **Windows:** double-click `Open ovid.bat`: the same launcher window (Ctrl+1–5). `Ovid_CS.bat` (or WLR, GT, GS, RS) in an
   app's folder still opens one app on its own.
 - **Without R:** put the portable runtime for the computer (`ovid-runtime-mac-arm64` Apple silicon, `ovid-runtime-mac-x86_64`

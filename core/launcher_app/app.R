@@ -57,6 +57,7 @@ img{image-rendering:pixelated}
 .row:focus-visible,.btn:focus-visible,.btn2:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
 .foot{padding:0 10px;font-size:12px;color:var(--mut);display:flex;justify-content:space-between;gap:8px}
 .foot button{background:none;border:0;padding:0;color:var(--mut);font:inherit;cursor:pointer;text-decoration:underline}
+.foot button+button{margin-left:14px}
 "
 
 JS <- "
@@ -174,7 +175,12 @@ server <- function(input, output, session) {
     tagList(rows, div(class = "grow"),
       div(class = "foot", span(if (dis) sprintf("R %s · %d of %d packages", getRversion(), rv$total - length(rv$missing), rv$total)
                               else if (n) sprintf("%d running · R %s", n, getRversion()) else sprintf("R %s · ready", getRversion())),
-          tags$button(onclick = "Shiny.setInputValue('quit', Date.now())", "Quit"))) })
+          span(if (nzchar(lr_guides(ROOT)))
+                 tags$button(onclick = "Shiny.setInputValue('guides', Date.now())", "Guides"),
+               tags$button(onclick = "Shiny.setInputValue('quit', Date.now())", "Quit")))) })
+
+  # The guides are files on this computer. A page from the launcher may not link to files, so R opens them.
+  observeEvent(input$guides, utils::browseURL(lr_guides(ROOT)))
 
   # Quit: stop the running apps, or leave them running
   observeEvent(input$quit, {

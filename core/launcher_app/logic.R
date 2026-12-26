@@ -15,6 +15,13 @@ LAUNCHER_APPS <- data.frame(stringsAsFactors = FALSE,
            "ERT and GPR surveys in one catalogue, with quality control, pseudosections and radargrams.",
            "Drone flights and imagery catalogued from your drives, with positioning and footprints."))
 
+# The page that Guides opens: the hub's page of every guide when there is one beside the apps' folder, else the system
+# overview that comes with the apps, else "".
+lr_guides <- function(root) {
+  f <- c(file.path(dirname(root), "_hub", "guides", "index.html"), file.path(root, "docs", "overview.html"))
+  c(f[file.exists(f)], "")[1]
+}
+
 # A launcher state: an environment with one record per app (proc, port, url, log, state, error).
 lr_new <- function(root, apps = LAUNCHER_APPS) {
   st <- new.env(); st$root <- normalizePath(root, mustWork = FALSE); st$apps <- apps

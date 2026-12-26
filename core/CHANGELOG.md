@@ -5,6 +5,12 @@ has would come out differently, and why. Entries before October 2026 are taken f
 
 ## Unreleased
 
+**Added (guides from the launcher, 2026-12-26)**
+
+- The ovid launcher has a Guides button beside Quit. It opens the page of all guides in `_hub/guides`, beside the apps'
+  folder, when there is one, else the system overview in `docs/` (`lr_guides()` in `launcher_app/logic.R`).
+- **Output changes:** None.
+
 **Added (records stamped at the end of their interval, 2026-12-25)**
 
 - `ts_view_send(stamp_end = TRUE)`: in the shared chart's daily, monthly and annual views a record stamped 00:00 counts for

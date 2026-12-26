@@ -1631,7 +1631,15 @@ local({ source(file.path(CORE_DIR, "launcher_app", "logic.R"), local = TRUE)
   check("the app's tab opens on the click itself (a browser blocks a tab opened seconds later), shows a waiting page, then the app or why it failed; a link opens it if the tab was blocked",
         grepl("document.addEventListener('click', function(e){ var b = e.target.closest && e.target.closest('[data-open]'); if (b) ovidTab(b.dataset.open); }, true)", la, fixed = TRUE) &&
         grepl("`data-open` = k", la, fixed = TRUE) && grepl("`data-k` = k", la, fixed = TRUE) && grepl("if (ovidOurs(w)) w.location.replace(m.url)", la, fixed = TRUE) &&
-        grepl('sendCustomMessage("ovid-fail"', la, fixed = TRUE) && grepl('tags$a(class = "hint", href = r$url', la, fixed = TRUE)) })
+        grepl('sendCustomMessage("ovid-fail"', la, fixed = TRUE) && grepl('tags$a(class = "hint", href = r$url', la, fixed = TRUE))
+  top <- tempfile("ovid"); apps <- file.path(top, "Ovid_Apps"); hub <- file.path(top, "_hub", "guides")
+  dir.create(file.path(apps, "docs"), recursive = TRUE); g0 <- lr_guides(apps)
+  file.create(file.path(apps, "docs", "overview.html")); g1 <- lr_guides(apps)
+  dir.create(hub, recursive = TRUE); file.create(file.path(hub, "index.html")); g2 <- lr_guides(apps)
+  check("Guides opens the hub's page of all guides, else the apps' overview; without either there is no button",
+        g0 == "" && endsWith(g1, "/docs/overview.html") && endsWith(g2, "/_hub/guides/index.html") &&
+        grepl("span(if (nzchar(lr_guides(ROOT)))", la, fixed = TRUE) &&
+        grepl("observeEvent(input$guides, utils::browseURL(lr_guides(ROOT)))", la, fixed = TRUE)) })
 
 cat("files with a space in their path (fread)\n")
 local({ files <- list.files(CORE_DIR, "\\.R$", full.names = TRUE); bare <- unlist(lapply(files, function(f) { x <- readLines(f, warn = FALSE)
